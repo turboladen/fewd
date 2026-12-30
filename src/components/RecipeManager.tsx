@@ -1156,6 +1156,9 @@ export function RecipeDetail({
               <span>{parsed.nutrition_per_serving.fat_grams}g fat</span>
             )}
           </div>
+          {parsed.nutrition_per_serving.notes && (
+            <p className='mt-1 text-xs text-stone-500'>{parsed.nutrition_per_serving.notes}</p>
+          )}
         </div>
       )}
 

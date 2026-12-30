@@ -129,7 +129,9 @@ pub struct IngredientOut {
     ///
     /// Do NOT bundle preparation form here ("garlic, minced"). Put the prep
     /// clause in the dedicated `prep` field instead. A comma'd name fragments
-    /// shopping aggregation across recipes.
+    /// shopping aggregation across recipes. When `prep` is absent, text after
+    /// a comma moves into it, so write "boneless skinless chicken thighs",
+    /// not "boneless, skinless chicken thighs".
     ///
     /// Must not be empty or whitespace-only.
     pub name: String,
@@ -142,7 +144,8 @@ pub struct IngredientOut {
         skip_serializing_if = "Option::is_none"
     )]
     pub prep: Option<String>,
-    /// Quantity. Either an exact amount or a min/max range.
+    /// Quantity. Either an exact amount or a min/max range. Send a single 0
+    /// when the source gives none ("salt to taste").
     pub amount: IngredientAmountOut,
     /// Unit of measure (e.g. "cup", "gram", "each"). May be empty for
     /// unit-less items.

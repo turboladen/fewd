@@ -247,8 +247,10 @@ pub struct CreateRecipeInput {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// Where the recipe came from — e.g. "manual", "claude-chat", "allrecipes.com".
+    /// Where the recipe came from — e.g. "manual", "claude-chat",
+    /// "instagram", "allrecipes.com".
     pub source: String,
+    /// Link to the original page or post, when the user gave one.
     #[serde(default)]
     pub source_url: Option<String>,
     /// Slug of the recipe this was adapted from, if any.
@@ -264,19 +266,33 @@ pub struct CreateRecipeInput {
     pub cook_time: Option<TimeOut>,
     /// Omit to store `prep_time` + `cook_time`. Send it when the real total
     /// differs, such as when it includes resting time or overlapping steps.
+    /// When only the steps give durations, add those up, using the top of
+    /// each range. When the source gives no durations at all, omit all three
+    /// times: a guessed one puts the recipe in the wrong
+    /// `max_total_time_minutes` searches.
     #[serde(default)]
     pub total_time: Option<TimeOut>,
     /// Servings the recipe is authored for (e.g. 4). Per-person scaling
-    /// happens later at meal-assignment time.
+    /// happens later at meal-assignment time. When the source counts pieces
+    /// ("cut into 4 slices, 2 slices = 1 serving"), send 2 here and the
+    /// 2 slices as `portion_size`.
     pub servings: i32,
+    /// How big one serving is, as a `{value, unit}` pair.
     #[serde(default)]
     pub portion_size: Option<PortionSizeOut>,
     /// Full preparation instructions. Markdown is fine. A blank value is
     /// rejected.
     pub instructions: String,
     pub ingredients: Vec<IngredientOut>,
+    /// Per serving, not for the whole recipe. Copy the numbers the source
+    /// states. When it states none, estimate them from the ingredients and
+    /// set the block's `notes` to "Estimated from the ingredients", so an
+    /// estimate is never mistaken for a stated value.
     #[serde(default)]
     pub nutrition_per_serving: Option<NutritionOut>,
+    /// Include every meal the recipe suits ("breakfast", "lunch", "dinner",
+    /// "snack"): the meal planner lists recipes tagged with the slot's meal
+    /// first. Add the diet tags from `list_diet_tags` that apply.
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -351,17 +367,27 @@ pub fn recipe_to_full(
     })
 }
 
-/// Input for `import_recipe_url`. The `url` field is typed as [`url::Url`] so
-/// malformed URLs fail at deserialization (LenientParameters routes that to a
-/// tool_user_error). The handler additionally rejects non-http(s) schemes for a
-/// clearer error than the downstream SSRF guard would produce.
+/// Input for the `read_recipe_page` MCP tool.
+//
+// The `url` field is typed as [`url::Url`] so malformed URLs fail at
+// deserialization, which LenientParameters routes to a tool_user_error. The
+// handler additionally rejects non-http(s) schemes for a clearer error than
+// the downstream SSRF guard would produce.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ImportRecipeUrlInput {
-    /// Public http(s) URL of the recipe page. The server fetches it, extracts
-    /// schema.org/Recipe data (JSON-LD first, html2text fallback), parses the
-    /// result with Claude into the same shape as `create_recipe`, and persists.
+pub struct ReadRecipePageInput {
+    /// Public http(s) URL of the recipe page.
     pub url: url::Url,
+}
+
+/// What `read_recipe_page` returns for the client to extract a recipe from.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RecipePageOut {
+    pub source_url: String,
+    /// True when `text` was cut at the length cap.
+    pub truncated: bool,
+    /// The page's schema.org recipe data, or its visible text.
+    pub text: String,
 }
 
 /// Input for the `favorite_recipe` MCP tool. `slug` identifies the row and
@@ -499,7 +525,9 @@ pub struct UpdateRecipeInput {
     pub ingredients: Option<Vec<IngredientOut>>,
     /// Replaces the whole nutrition block. Every field inside it is
     /// independently optional, so sending `{"calories": 500}` alone nulls
-    /// protein, carbs, fat, and notes. Null leaves the block unchanged.
+    /// protein, carbs, fat, and notes. Null leaves the block unchanged. Set
+    /// its `notes` to "Estimated from the ingredients" for numbers you
+    /// estimated rather than copied from the source.
     #[serde(default)]
     pub nutrition_per_serving: Option<NutritionOut>,
     /// Replaces the whole tag list. `[]` clears it, and null leaves it

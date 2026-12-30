@@ -16,6 +16,17 @@ pub struct ImportResult {
     pub output_tokens: u64,
 }
 
+/// The recipe text of a web page, as [`RecipeImportService::read_page`]
+/// returns it.
+#[derive(Debug)]
+pub struct PageText {
+    /// The page's schema.org recipe data when it has any, otherwise its
+    /// visible text.
+    pub text: String,
+    /// True when `text` was cut at the length cap, so the end is missing.
+    pub truncated: bool,
+}
+
 /// Errors that can occur during recipe import
 #[derive(Debug)]
 pub enum ImportError {
@@ -67,20 +78,33 @@ pub const MIN_CONTENT_CHARS: usize = 50;
 pub struct RecipeImportService;
 
 impl RecipeImportService {
-    /// Fetch a URL and extract a recipe via AI
-    pub async fn import_from_url(
-        api_key: &str,
-        model: &str,
-        url: &str,
-    ) -> Result<ImportResult, ImportError> {
+    /// Fetch a recipe page and return the text a reader needs to extract the
+    /// recipe from it. No model is called, so this needs no API key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImportError::NetworkError`] or [`ImportError::PrivateNetwork`]
+    /// when the page cannot be fetched, and [`ImportError::ContentTooShort`]
+    /// when it holds too little text to be a recipe.
+    pub async fn read_page(url: &str) -> Result<PageText, ImportError> {
         let html = Self::fetch_url(url).await?;
-        let content = Self::extract_content(&html);
+        Self::page_text(&html)
+    }
 
-        if content.len() < MIN_CONTENT_CHARS {
+    /// Reduce a page's HTML to its recipe text, cut at [`MAX_CONTENT_CHARS`].
+    //
+    // `extract_content` returns JSON-LD at full length, and a site's block can
+    // hold every review and related recipe, so the cap is applied here too.
+    fn page_text(html: &str) -> Result<PageText, ImportError> {
+        let content = Self::extract_content(html);
+        if content.trim().len() < MIN_CONTENT_CHARS {
             return Err(ImportError::ContentTooShort);
         }
-
-        Self::extract_recipe_with_ai(api_key, model, &content, "url_import").await
+        let text = truncate_content(&content, MAX_CONTENT_CHARS);
+        Ok(PageText {
+            truncated: text.len() < content.len(),
+            text: text.to_string(),
+        })
     }
 
     /// Read a PDF file and extract a recipe via AI
@@ -340,8 +364,12 @@ fn is_private_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// Extract JSON-LD recipe data from HTML if present
+/// Extract JSON-LD recipe data from HTML if present.
+///
+/// A block listing ingredients wins over an earlier one that only mentions
+/// recipes, such as a breadcrumb trail linking to `/recipes/`.
 fn extract_jsonld_recipe(html: &str) -> Option<String> {
+    let mut first_mention = None;
     // Look for <script type="application/ld+json"> blocks
     let mut search_from = 0;
     while let Some(start) = html[search_from..].find("<script type=\"application/ld+json\">") {
@@ -352,11 +380,13 @@ fn extract_jsonld_recipe(html: &str) -> Option<String> {
             let json_str = &html[content_start..content_start + end];
 
             // Check if this JSON-LD contains recipe data
-            if json_str.contains("Recipe") || json_str.contains("recipe") {
-                return Some(format!(
-                    "JSON-LD structured recipe data:\n{}",
-                    json_str.trim()
-                ));
+            if json_str.contains("\"recipeIngredient\"") {
+                return Some(label_jsonld(json_str));
+            }
+            if first_mention.is_none()
+                && (json_str.contains("Recipe") || json_str.contains("recipe"))
+            {
+                first_mention = Some(label_jsonld(json_str));
             }
 
             search_from = content_start + end;
@@ -365,7 +395,11 @@ fn extract_jsonld_recipe(html: &str) -> Option<String> {
         }
     }
 
-    None
+    first_mention
+}
+
+fn label_jsonld(json: &str) -> String {
+    format!("JSON-LD structured recipe data:\n{}", json.trim())
 }
 
 fn truncate_content(content: &str, max_chars: usize) -> &str {
@@ -392,6 +426,43 @@ mod tests {
         let result = extract_jsonld_recipe(html);
         assert!(result.is_some());
         assert!(result.unwrap().contains("Recipe"));
+    }
+
+    #[test]
+    fn jsonld_with_ingredients_wins_over_an_earlier_mention() {
+        let html = r#"<html><head>
+            <script type="application/ld+json">{"@type":"BreadcrumbList","item":"/recipes/quiche"}</script>
+            <script type="application/ld+json">{"@type":"Recipe","recipeIngredient":["3 large eggs"]}</script>
+            </head></html>"#;
+        let found = extract_jsonld_recipe(html).expect("page has recipe data");
+        assert!(found.contains("3 large eggs"), "{found}");
+    }
+
+    #[test]
+    fn page_text_returns_the_visible_text_of_a_page_without_jsonld() {
+        let html = "<html><body><h1>Potato Crust Quiche</h1>\
+            <p>500g baby potatoes, 3 large eggs, 4 large egg whites</p></body></html>";
+        let page = RecipeImportService::page_text(html).expect("page has enough text");
+        assert!(page.text.contains("4 large egg whites"), "{}", page.text);
+        assert!(!page.truncated);
+    }
+
+    #[test]
+    fn page_text_rejects_a_page_with_too_little_text() {
+        // A login wall or a script-rendered page leaves almost nothing.
+        let result = RecipeImportService::page_text("<html><body><p>Log in</p></body></html>");
+        assert!(matches!(result, Err(ImportError::ContentTooShort)));
+    }
+
+    #[test]
+    fn page_text_caps_long_jsonld_and_says_so() {
+        let html = format!(
+            r#"<script type="application/ld+json">{{"recipeIngredient":["egg"],"review":"{}"}}</script>"#,
+            "x".repeat(MAX_CONTENT_CHARS)
+        );
+        let page = RecipeImportService::page_text(&html).expect("page has enough text");
+        assert!(page.truncated);
+        assert_eq!(page.text.len(), MAX_CONTENT_CHARS);
     }
 
     #[test]

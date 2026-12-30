@@ -127,13 +127,24 @@ The MCP endpoint is mounted at `/mcp` on the same port as the web UI. Transport 
 | `get_family_overview`                                  | Markdown summary of all active family members in one block (tool mirror of the resource)                                                                                                                                                                                                           |
 | `list_meals(start_date, end_date)`                     | Meals already scheduled in a range                                                                                                                                                                                                                                                                 |
 | `get_shopping_list(start_date, end_date)`              | Aggregated ingredient list with unit conversion                                                                                                                                                                                                                                                    |
-| `create_recipe(...)`                                   | Add a new recipe. Slug is auto-generated from the name. Apply applicable diet tags (see `list_diet_tags`) so the recipe is discoverable by dietary goal                                                                                                                                            |
+| `create_recipe(...)`                                   | Add a new recipe, including one Claude extracts from a pasted caption, screenshot, or PDF. Slug is auto-generated from the name. Carries macros per serving, the source link, meal tags, and diet tags (see `list_diet_tags`) so the recipe is discoverable by meal and dietary goal               |
+| `read_recipe_page(url)`                                | Fetch a public recipe page and return its recipe text for Claude to extract and save with `create_recipe`. Saves nothing and needs no Anthropic API key                                                                                                                                            |
 | `update_recipe(...)`                                   | Edit an existing recipe, identified by slug. Only the fields sent are written; `ingredients` / `tags` / `instructions` replace whole rather than merge, null clears optional fields such as `notes` or a time, and renaming does not change the slug                                               |
 | `favorite_recipe(slug, is_favorite)`                   | Mark a recipe as a family favorite, or unmark it. `is_favorite` is set absolutely rather than toggled, so repeating a call leaves the recipe in the same state. Drives the `list_curated_recipes` shortlist and `search_recipes`'s `is_favorite` filter                                            |
 | `rate_recipe(slug, rating)`                            | Rate a recipe 1-5 stars. Whole stars only — a fractional value rounds to the nearest, and a value that does not round into 1-5 is rejected. The returned row carries the stored value. Feeds `search_recipes`'s `min_rating` filter                                                                |
 | `unrate_recipe(slug)`                                  | Remove a recipe's star rating. Distinct from rating 1 star: `min_rating` excludes unrated recipes entirely, so a cleared recipe leaves rating-filtered searches rather than ranking last                                                                                                           |
 | `create_meal(...)`                                     | Schedule a meal — assigns people (by name) to a recipe (by slug) or an ad-hoc ingredient list                                                                                                                                                                                                      |
 | `whoami`                                               | Returns the authenticated family member's name. Useful for verifying your client config                                                                                                                                                                                                            |
+
+### Saving recipes from Claude
+
+Claude does the extraction, and fewd stores the result, so this path needs no Anthropic API key in Settings. In a chat with fewd connected, ask Claude to save a recipe and give it one of these:
+
+- a pasted caption or recipe text
+- a screenshot or a PDF
+- a link to a public page, which Claude reads through `read_recipe_page`
+
+Pages behind a login, such as most Instagram posts, can't be read from a link, so paste the caption or attach a screenshot. Claude copies the macros a source states. When it states none, Claude estimates them and marks them "Estimated from the ingredients", which the recipe page shows under the numbers.
 
 ### Resources
 
