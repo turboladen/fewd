@@ -72,6 +72,11 @@ describe('formatAmount', () => {
     expect(formatAmount(amount)).toBe('0.25')
   })
 
+  it('formats an unspecified (zero) amount as empty', () => {
+    const amount: IngredientAmount = { type: 'single', value: 0 }
+    expect(formatAmount(amount)).toBe('')
+  })
+
   it('formats range amount', () => {
     const amount: IngredientAmount = { type: 'range', min: 1, max: 2 }
     expect(formatAmount(amount)).toBe('1-2')

@@ -33,7 +33,9 @@ pub struct EnhanceResult {
 /// of it; the full and cut names are never skipped. Text inside `**bold**` is
 /// ignored. An occurrence with a number right before it, optionally through one
 /// unit or size word ("2 cups flour", "1 large egg", "2 cups of flour"), settles
-/// the ingredient uncounted, and nothing is placed inside it.
+/// the ingredient uncounted, and nothing is placed inside it. So does the first
+/// occurrence of an ingredient whose amount is a single 0, which means the recipe
+/// gives none ("salt to taste").
 pub fn enhance_instructions(ingredients: &[IngredientDto], instructions: &str) -> EnhanceResult {
     let mut lines: Vec<Line> = instructions.lines().map(Line::new).collect();
     let candidates: Vec<Candidates> = ingredients
@@ -66,7 +68,7 @@ pub fn enhance_instructions(ingredients: &[IngredientDto], instructions: &str) -
                         settled[i] = true;
                         injection_count += 1;
                     }
-                    Placement::AlreadyNumbered => settled[i] = true,
+                    Placement::LeftAsWritten => settled[i] = true,
                     Placement::NotFound => {}
                 }
             }
@@ -228,12 +230,12 @@ fn plural_variants(word: &str) -> Vec<String> {
 
 enum Placement {
     Injected,
-    AlreadyNumbered,
+    LeftAsWritten,
     NotFound,
 }
 
 /// Inject the ingredient at the first occurrence of any needle, unless that
-/// occurrence already has a quantity before it.
+/// occurrence already has a quantity before it or the ingredient has no amount.
 fn place(lines: &mut [Line], ingredient: &IngredientDto, needles: &[&str]) -> Placement {
     if needles.is_empty() {
         return Placement::NotFound;
@@ -242,11 +244,11 @@ fn place(lines: &mut [Line], ingredient: &IngredientDto, needles: &[&str]) -> Pl
         let Some(found) = first_occurrence(line, needles) else {
             continue;
         };
-        if has_number_before(&line.text, found.start) {
-            // The written quantity covers this text, so a shorter name ("salt"
+        if is_unspecified(&ingredient.amount) || has_number_before(&line.text, found.start) {
+            // This text belongs to the ingredient, so a shorter name ("salt"
             // in "1 tbsp kosher salt") must not be placed inside it.
             line.claimed.push(found);
-            return Placement::AlreadyNumbered;
+            return Placement::LeftAsWritten;
         }
         let replacement = format_injection(ingredient, &line.text[found.clone()]);
         let growth = replacement.len() - found.len();
@@ -326,6 +328,11 @@ fn match_len(hay: &str, needle: &str) -> Option<usize> {
         }
     }
     Some(hay_chars.peek().map_or(hay.len(), |&(i, _)| i))
+}
+
+/// Whether the amount is the single 0 that stands for "not stated".
+fn is_unspecified(amount: &IngredientAmountDto) -> bool {
+    matches!(amount, IngredientAmountDto::Single { value } if *value == 0.0)
 }
 
 /// Build the bold replacement for `matched`, the ingredient's text as it appears in the step.
@@ -553,6 +560,32 @@ mod tests {
         let ingredients = vec![make_ingredient("salt", 1.0, "to taste")];
         let result = enhance(&ingredients, "Add salt and pepper.");
         assert_eq!(result, "Add **salt (1, to taste)** and pepper.");
+    }
+
+    #[test]
+    fn zero_amount_is_not_injected() {
+        for unit in ["", "to taste"] {
+            let ingredients = vec![make_ingredient("salt", 0.0, unit)];
+            let result = enhance_instructions(&ingredients, "Season with salt.");
+            assert_eq!(result.enhanced_text, "Season with salt.");
+            assert_eq!(result.injection_count, 0);
+        }
+    }
+
+    #[test]
+    fn zero_amount_still_claims_its_name() {
+        let ingredients = vec![
+            make_ingredient("kosher salt", 0.0, ""),
+            make_ingredient("salt", 1.0, "tsp"),
+        ];
+        let result = enhance(
+            &ingredients,
+            "Season with kosher salt.\nAdd salt to the dough.",
+        );
+        assert_eq!(
+            result,
+            "Season with kosher salt.\nAdd **1 tsp salt** to the dough."
+        );
     }
 
     #[test]
