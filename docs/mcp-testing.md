@@ -797,6 +797,82 @@ Expect: `{ "deleted": { ... } }` holding the meal as it was, with recipes and pe
 
 **Error path — unknown id:** `{ "id": "no-such-meal" }` returns a tool-level error naming the id and pointing at `list_meals`. Deleting the same meal twice produces this error the second time.
 
+### `create_prep_session`
+
+State-changing. Schedules a prep session: a dated block of ordered tasks. Schedule a meal first so a task has a meal to cover.
+
+**Happy path:**
+
+```json
+{
+  "date": "2026-06-07",
+  "title": "Sunday prep",
+  "notes": "Bring jars",
+  "tasks": [
+    {
+      "text": "Brown the beef",
+      "duration_minutes": 15,
+      "recipe_slug": "<recipe slug>",
+      "meal_ids": ["<meal id>"],
+      "person_names": ["<person>"]
+    }
+  ]
+}
+```
+
+Expect: the stored session with an `id`, `skipped: false`, and each task in order with its own `id`, the `recipe_slug` and `person_names` as sent, and `completed: false`.
+
+**Error path — unknown references:** an unknown `meal_ids` entry returns an error naming the id and pointing at `list_meals`; an unknown `recipe_slug` points at `search_recipes`; an unknown `person_names` entry points at `list_people`. Nothing is stored.
+
+### `get_prep_session`
+
+Read-only. `{ "id": "<session id>" }` returns the session and its tasks. A task whose recipe was deleted still appears, with `recipe_slug: null`. An unknown id returns an error pointing at `list_prep_sessions`.
+
+### `list_prep_sessions`
+
+Read-only. `{ "start_date": "2026-06-01", "end_date": "2026-06-07" }` returns the sessions dated in the inclusive range, by date, each with its tasks. A reversed range returns a tool-level error.
+
+### `update_prep_session`
+
+State-changing. Revises a session by `id`; only the fields sent are written.
+
+**Happy path — record progress:** call `get_prep_session` for the task ids, then:
+
+```json
+{ "id": "<session id>", "complete_task_ids": ["<task id>", "<task id>"] }
+```
+
+Expect: exactly those tasks `completed: true`, every other task untouched, and every task id, recipe slug, person name and duration unchanged. `reopen_task_ids` marks tasks not complete again. A task id that is not in the session returns an error pointing at `get_prep_session` and changes nothing. Sending either id list together with `tasks`, or one id in both lists, returns a tool-level error.
+
+**Happy path — change the plan:**
+
+```json
+{
+  "id": "<session id>",
+  "tasks": [
+    {
+      "text": "Brown the beef",
+      "duration_minutes": 15,
+      "recipe_slug": "<recipe slug>",
+      "meal_ids": ["<meal id>"],
+      "person_names": ["<person>"],
+      "completed": true
+    },
+    { "text": "Chop the onions" }
+  ]
+}
+```
+
+Expect: `tasks` replaces the whole list and every task gets a new `id`. A task keeps its recipe, meal, person and duration links only if resent in the call. A task keeps its completion only when its text, recipe, meals and people are unchanged or `completed` is set.
+
+**Happy path — skip:** `{ "id": "<session id>", "skipped": true }` returns `skipped: true` with the tasks unchanged; `false` brings it back.
+
+**Error path:** a blank `notes` returns `notes must not be empty or whitespace-only`; `notes` cannot be cleared. An unknown id points at `list_prep_sessions`.
+
+### `delete_prep_session`
+
+State-changing and permanent. `{ "id": "<session id>" }` returns `{ "deleted": { ... } }` holding the session as it was. An unknown id, including a second delete of the same session, points at `list_prep_sessions`.
+
 ### `get_nutrition_summary`
 
 Read-only. Adds up the planned nutrition per person and day. Set targets first with `update_person` (for example `{ "name": "<person>", "calorie_target": 2000 }`), and schedule a meal whose recipe has nutrition.

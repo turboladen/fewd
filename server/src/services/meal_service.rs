@@ -6,6 +6,8 @@ use sea_orm::*;
 use crate::dto::{CreateMealDto, PersonServingDto, UpdateMealDto};
 use crate::entities::meal::{self, Entity as Meal};
 use crate::services::normalize::trim_adhoc_item_names;
+use crate::services::prep_session_service::{detach_meal_from_tasks, remove_meal_from_tasks};
+use crate::services::prep_state::task_covers_serving;
 use crate::services::service_error::{check_servings_counts, ServiceError, ValidationError};
 use crate::services::{begin_write, to_json};
 
@@ -82,7 +84,9 @@ impl MealService {
     /// lose one plan and recipes that joined it gain one. When the stored
     /// servings cannot be read, no recipe's count changes and a warning
     /// names the meal. The meal row and the counters commit together or not
-    /// at all.
+    /// at all. A finished prep task stops covering the meal when the new servings hold
+    /// food it covers that the stored servings did not, and a task for a recipe
+    /// that leaves the meal stops covering it.
     pub async fn update(
         db: &DatabaseConnection,
         id: String,
@@ -115,6 +119,40 @@ impl MealService {
             }
         }
 
+        // A finished task stops covering the meal when the new servings hold a
+        // person's food that the task covers and the stored servings did not,
+        // because the task was not done for that food. Removing a person or
+        // changing only a count, note or day-of note adds no such food. Unreadable
+        // stored servings count as holding none. A task for a recipe that is gone
+        // from every serving stops covering the meal whether or not it is done.
+        if let Some(new_servings) = &data.servings {
+            let stored = stored_servings(&existing);
+            let old_servings = stored.as_deref().unwrap_or_default();
+            let new_ids = collect_recipe_ids(new_servings);
+            let old_ids = stored.as_deref().map(collect_recipe_ids);
+            detach_meal_from_tasks(&txn, &existing.id, |task| {
+                if let Some(recipe_id) = &task.recipe_id {
+                    let gone = match &old_ids {
+                        Some(old) => old.contains(recipe_id) && !new_ids.contains(recipe_id),
+                        None => !new_ids.contains(recipe_id),
+                    };
+                    if gone {
+                        return true;
+                    }
+                }
+                if task.completed_at.is_none() {
+                    return false;
+                }
+                let people: Vec<String> =
+                    serde_json::from_str(&task.person_ids).unwrap_or_default();
+                let covered_before =
+                    covered_foods(old_servings, task.recipe_id.as_deref(), &people);
+                let covered_after = covered_foods(new_servings, task.recipe_id.as_deref(), &people);
+                !covered_after.is_subset(&covered_before)
+            })
+            .await?;
+        }
+
         let mut meal: meal::ActiveModel = existing.into();
 
         if let Some(date) = date {
@@ -139,8 +177,10 @@ impl MealService {
 
     /// Deletes a meal and removes one plan from each distinct recipe it
     /// served. When the stored servings cannot be read, no recipe's count
-    /// changes and a warning names the meal. The deletion and the counters
-    /// commit together or not at all.
+    /// changes and a warning names the meal. The meal's id also leaves every
+    /// prep task that listed it, and a task left with no meals stays. The
+    /// deletion, the counters and the prep tasks commit together or not at
+    /// all.
     pub async fn delete(db: &DatabaseConnection, id: String) -> Result<(), DbErr> {
         // Lock before reading, so the stored servings cannot change before the
         // counters move.
@@ -154,18 +194,18 @@ impl MealService {
             decrement_recipe_usage(&txn, ids.iter().map(String::as_str)).await?;
         }
 
+        remove_meal_from_tasks(&txn, &existing.id).await?;
         existing.delete(&txn).await?;
         txn.commit().await?;
         Ok(())
     }
 }
 
-/// Returns the recipe ids in a stored meal's servings. When the stored JSON
-/// cannot be read, it logs a warning naming the meal and returns `None`; the
-/// caller's write still goes ahead but leaves every recipe's count unchanged.
-fn stored_recipe_ids(meal: &meal::Model) -> Option<HashSet<String>> {
+/// Returns a stored meal's servings. When the stored JSON cannot be read, it
+/// logs a warning naming the meal and returns `None`.
+fn stored_servings(meal: &meal::Model) -> Option<Vec<PersonServingDto>> {
     match serde_json::from_str::<Vec<PersonServingDto>>(&meal.servings) {
-        Ok(servings) => Some(collect_recipe_ids(&servings)),
+        Ok(servings) => Some(servings),
         Err(e) => {
             tracing::warn!(
                 meal_id = %meal.id,
@@ -175,6 +215,53 @@ fn stored_recipe_ids(meal: &meal::Model) -> Option<HashSet<String>> {
             None
         }
     }
+}
+
+/// Returns the recipe ids in a stored meal's servings, or `None` when they
+/// cannot be read; the caller's write still goes ahead but leaves every
+/// recipe's count unchanged.
+fn stored_recipe_ids(meal: &meal::Model) -> Option<HashSet<String>> {
+    stored_servings(meal).map(|servings| collect_recipe_ids(&servings))
+}
+
+/// Returns the identity of each serving that a task with this recipe and
+/// people covers. A serving's identity is its person plus its food: the recipe
+/// id, or the serialized items of an ad-hoc serving.
+fn covered_foods(
+    servings: &[PersonServingDto],
+    task_recipe_id: Option<&str>,
+    task_person_ids: &[String],
+) -> HashSet<(String, String)> {
+    servings
+        .iter()
+        .filter_map(|s| {
+            let (person_id, recipe_id, food) = match s {
+                PersonServingDto::Recipe {
+                    person_id,
+                    recipe_id,
+                    ..
+                } => (
+                    person_id,
+                    Some(recipe_id.as_str()),
+                    format!("recipe:{recipe_id}"),
+                ),
+                PersonServingDto::Adhoc {
+                    person_id,
+                    adhoc_items,
+                    ..
+                } => (
+                    person_id,
+                    None,
+                    format!(
+                        "adhoc:{}",
+                        serde_json::to_string(adhoc_items).unwrap_or_default()
+                    ),
+                ),
+            };
+            task_covers_serving(task_recipe_id, task_person_ids, recipe_id, person_id)
+                .then(|| (person_id.clone(), food))
+        })
+        .collect()
 }
 
 /// Collect unique recipe IDs from a list of servings

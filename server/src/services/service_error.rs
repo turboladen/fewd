@@ -87,6 +87,20 @@ pub enum ValidationError {
     /// `field` locates it with positions counted from 1, such as
     /// `ingredients[2].name` or `servings[1].adhoc_items[3].or_alternative.name`.
     EmptyIngredientName { field: String },
+    /// A prep task has empty or whitespace-only text. `field` locates it
+    /// with positions counted from 1, such as `tasks[2].text`.
+    EmptyPrepTaskText { field: String },
+    /// A prep task's `duration_minutes` is below 1. Carries the value as the
+    /// caller sent it.
+    PrepTaskDurationTooShort { field: String, value: i32 },
+    /// An id in a prep task names a meal, recipe or person that does not
+    /// exist. `kind` is `meal`, `recipe` or `person`, and `id` is the id as
+    /// the caller sent it.
+    UnknownPrepTaskReference {
+        field: String,
+        kind: &'static str,
+        id: String,
+    },
 }
 
 impl std::fmt::Display for ValidationError {
@@ -146,6 +160,18 @@ impl std::fmt::Display for ValidationError {
             Self::EmptyIngredientName { field } => write!(
                 f,
                 "{field} must not be empty or whitespace-only (positions count from 1). Name the ingredient or remove it."
+            ),
+            Self::EmptyPrepTaskText { field } => write!(
+                f,
+                "{field} must not be empty or whitespace-only (positions count from 1). Describe the task or remove it."
+            ),
+            Self::PrepTaskDurationTooShort { field, value } => write!(
+                f,
+                "{field} must be at least 1 minute (got {value}). Omit it when the length is unknown."
+            ),
+            Self::UnknownPrepTaskReference { field, kind, id } => write!(
+                f,
+                "{field} names a {kind} that does not exist (got '{id}'). Use the id of an existing {kind}."
             ),
         }
     }
@@ -239,7 +265,10 @@ mod tests {
                 ValidationError::TargetOutOfRange { field, .. } => field,
                 ValidationError::KeepsDaysOutOfRange(_) => "keeps_days",
                 ValidationError::EmptyField { field } => field,
-                ValidationError::EmptyIngredientName { field } => field,
+                ValidationError::EmptyIngredientName { field }
+                | ValidationError::EmptyPrepTaskText { field }
+                | ValidationError::PrepTaskDurationTooShort { field, .. }
+                | ValidationError::UnknownPrepTaskReference { field, .. } => field,
             }
         }
         let samples = [
@@ -272,6 +301,18 @@ mod tests {
             ValidationError::EmptyField { field: "name" },
             ValidationError::EmptyIngredientName {
                 field: "ingredients[2].name".into(),
+            },
+            ValidationError::EmptyPrepTaskText {
+                field: "tasks[1].text".into(),
+            },
+            ValidationError::PrepTaskDurationTooShort {
+                field: "tasks[1].duration_minutes".into(),
+                value: 0,
+            },
+            ValidationError::UnknownPrepTaskReference {
+                field: "tasks[1].meal_ids[1]".into(),
+                kind: "meal",
+                id: "nope".into(),
             },
         ];
         for err in samples {

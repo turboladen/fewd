@@ -95,6 +95,7 @@ async fn setup_seeded_db_with_token() -> (DatabaseConnection, String, String) {
                 recipe_id: gyoza.id.clone(),
                 servings_count: 1.0,
                 notes: Some("Cleo: plain gyoza + rice".into()),
+                day_of_note: None,
             }],
         },
     )

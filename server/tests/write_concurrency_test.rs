@@ -29,6 +29,7 @@ fn servings_for(recipe_id: &str) -> Vec<PersonServingDto> {
         recipe_id: recipe_id.to_string(),
         servings_count: 1.0,
         notes: None,
+        day_of_note: None,
     }]
 }
 

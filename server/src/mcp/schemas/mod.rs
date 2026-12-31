@@ -16,6 +16,8 @@
 //! - [`nutrition`] — `get_nutrition_summary` input and per-person-day output.
 //! - [`people`] — family-member payload + the `fewd://family/overview`
 //!   Markdown renderer.
+//! - [`prep`] — prep session inputs and output for the `*_prep_session`
+//!   tools.
 //! - [`shopping`] — shopping-list output.
 //! - [`errors`] — `InputError`, `ResolveError`, `CreateMealError`, and the
 //!   `adapt_recipe` recovery hints. Only `CreateMealError` is re-exported
@@ -44,6 +46,7 @@ pub(crate) mod errors;
 mod meals;
 mod nutrition;
 mod people;
+mod prep;
 pub(crate) mod printable;
 mod prompts;
 mod recipes;
@@ -65,6 +68,10 @@ pub(super) use nutrition::{
 };
 pub(super) use people::{
     person_to_prefs, render_family_overview, update_person_input_to_dto, UpdatePersonInput,
+};
+pub(super) use prep::{
+    create_prep_session_input_to_dto, prep_session_to_out, update_prep_session_input_to_dto,
+    CreatePrepSessionInput, PrepSessionIdInput, UpdatePrepSessionInput,
 };
 pub(super) use printable::PrintableInput;
 pub(super) use prompts::WeeklyDinnerPlanArgs;

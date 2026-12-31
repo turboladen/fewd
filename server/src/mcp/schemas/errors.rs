@@ -17,8 +17,16 @@ use crate::services::service_error::{ValidationError, KEEPS_DAYS_RANGE};
 #[derive(Debug)]
 pub enum ResolveError {
     UnknownPerson(String),
+    /// A name shared by two or more deactivated people and by no active one.
+    AmbiguousInactivePerson(String),
     UnknownRecipe(String),
     UnknownMeal(String),
+    UnknownPrepSession(String),
+    /// A task id that is not a task of the named prep session.
+    UnknownPrepTask {
+        id: String,
+        session_id: String,
+    },
 }
 
 impl std::fmt::Display for ResolveError {
@@ -28,9 +36,21 @@ impl std::fmt::Display for ResolveError {
                 f,
                 "no active family member named '{name}'. Call list_people to see valid names."
             ),
+            Self::AmbiguousInactivePerson(name) => write!(
+                f,
+                "'{name}' matches more than one deactivated family member, so it cannot be resolved. Remove it from the task's person_names, or reactivate the person in the web app."
+            ),
             Self::UnknownMeal(id) => write!(
                 f,
                 "No meal has id \"{id}\". Call list_meals for the date range to see valid ids."
+            ),
+            Self::UnknownPrepSession(id) => write!(
+                f,
+                "No prep session has id \"{id}\". Call list_prep_sessions for the date range to see valid ids."
+            ),
+            Self::UnknownPrepTask { id, session_id } => write!(
+                f,
+                "Prep session {session_id} has no task with id \"{id}\". Call get_prep_session for its task ids. Nothing was changed."
             ),
             Self::UnknownRecipe(slug) => write!(
                 f,
@@ -115,6 +135,17 @@ pub enum InputError {
     /// A `search_recipes` `min_keeps_days` is outside 0 to 365. Carries the
     /// value as the caller sent it.
     MinKeepsDaysOutOfRange(i32),
+    /// A prep task, numbered from 1, has a blank `recipe_slug`, or a blank
+    /// entry in `person_names`.
+    EmptyPrepTaskField {
+        number: usize,
+        field: &'static str,
+    },
+    /// An `update_prep_session` call sends `complete_task_ids` or
+    /// `reopen_task_ids` together with `tasks`.
+    TaskIdsWithNewTaskList,
+    /// A task id appears in both `complete_task_ids` and `reopen_task_ids`.
+    TaskIdInBothLists(String),
     /// An ingredient or ad-hoc item has a blank name. `location` numbers the
     /// entry from 1, such as `ingredient #2` or `serving #1 item #3`, and
     /// `field` is the blank field within it, such as `or_alternative.name`.
@@ -211,6 +242,19 @@ impl std::fmt::Display for InputError {
             Self::EmptyExcludedPerson(number) => write!(
                 f,
                 "excludes_for_persons entry #{number} must not be empty or whitespace-only. Remove it, or use a name from list_people."
+            ),
+            Self::EmptyPrepTaskField { number, field } => write!(
+                f,
+                "task #{number}: {field} must not be empty or whitespace-only. Remove it, or use a value from {}.",
+                if *field == "recipe_slug" { "search_recipes" } else { "list_people" }
+            ),
+            Self::TaskIdsWithNewTaskList => write!(
+                f,
+                "send complete_task_ids / reopen_task_ids or tasks, not both: task ids change when tasks is replaced, so progress and a new task list go in separate calls. Call get_prep_session after replacing tasks for the new ids."
+            ),
+            Self::TaskIdInBothLists(id) => write!(
+                f,
+                "task id \"{id}\" is in both complete_task_ids and reopen_task_ids. Put it in one of them."
             ),
             Self::EmptyIngredientName { location, field } => write!(
                 f,

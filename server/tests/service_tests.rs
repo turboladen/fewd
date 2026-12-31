@@ -776,6 +776,7 @@ async fn shopping_quantities_survive_a_servings_change() {
                 recipe_id: recipe.id.clone(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -855,6 +856,7 @@ async fn rounded_shopping_list_rounds_totals_and_keeps_sources() {
                 recipe_id: recipe.id.clone(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -1311,6 +1313,7 @@ async fn meal_create_and_query_date_range() {
             recipe_id: recipe.id.clone(),
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     MealService::create(&db, meal_dto).await.unwrap();
@@ -1357,6 +1360,7 @@ async fn meal_increments_recipe_times_planned() {
             recipe_id: recipe.id.clone(),
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     MealService::create(&db, meal_dto).await.unwrap();
@@ -1452,6 +1456,7 @@ async fn shopping_list_aggregates_recipe_ingredients() {
             recipe_id: recipe.id,
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     MealService::create(&db, meal_dto).await.unwrap();
@@ -1670,6 +1675,7 @@ async fn meal_template_create_and_get_all() {
             recipe_id: recipe.id.clone(),
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     let template = MealTemplateService::create(&db, dto).await.unwrap();
@@ -1757,6 +1763,7 @@ async fn meal_template_create_from_meal() {
             recipe_id: recipe.id.clone(),
             servings_count: 2.0,
             notes: Some("extra cheese".to_string()),
+            day_of_note: None,
         }],
     };
     let meal = MealService::create(&db, meal_dto).await.unwrap();
@@ -1777,6 +1784,7 @@ async fn meal_template_create_from_meal() {
             recipe_id,
             servings_count,
             notes,
+            ..
         } => {
             assert_eq!(person_id, &person.id);
             assert_eq!(recipe_id, &recipe.id);
@@ -1823,6 +1831,7 @@ async fn suggestion_recent_favorites() {
                     recipe_id: pasta.id.clone(),
                     servings_count: 1.0,
                     notes: None,
+                    day_of_note: None,
                 }],
             },
         )
@@ -1840,6 +1849,7 @@ async fn suggestion_recent_favorites() {
                 recipe_id: soup.id.clone(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -1910,6 +1920,7 @@ async fn suggestion_forgotten_hits() {
                     recipe_id: recipe.id.clone(),
                     servings_count: 1.0,
                     notes: None,
+                    day_of_note: None,
                 }],
             },
         )
@@ -1969,6 +1980,7 @@ async fn suggestion_untried() {
                 recipe_id: recipe.id.clone(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2121,6 +2133,7 @@ async fn prompt_builder_meal_history_context() {
             recipe_id: recipe.id.clone(),
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     let meal = MealService::create(&db, meal_dto).await.unwrap();
@@ -2384,6 +2397,7 @@ async fn shopping_list_recipe_source_has_serving_info() {
             recipe_id: recipe.id,
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }],
     };
     MealService::create(&db, meal_dto).await.unwrap();
@@ -2461,12 +2475,14 @@ async fn shopping_list_multiple_people_same_recipe() {
                 recipe_id: recipe.id.clone(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             },
             PersonServingDto::Recipe {
                 person_id: bob.id,
                 recipe_id: recipe.id,
                 servings_count: 1.5,
                 notes: None,
+                day_of_note: None,
             },
         ],
     };
@@ -2532,6 +2548,7 @@ async fn shopping_aggregates_same_name_different_prep() {
                 recipe_id: r1.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2549,6 +2566,7 @@ async fn shopping_aggregates_same_name_different_prep() {
                 recipe_id: r2.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2644,6 +2662,7 @@ async fn shopping_keeps_distinct_purchasable_names_separate() {
                 recipe_id: r1.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2661,6 +2680,7 @@ async fn shopping_keeps_distinct_purchasable_names_separate() {
                 recipe_id: r2.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2736,6 +2756,7 @@ async fn shopping_aggregates_range_amounts_across_prep_variants() {
                 recipe_id: r1.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2753,6 +2774,7 @@ async fn shopping_aggregates_range_amounts_across_prep_variants() {
                 recipe_id: r2.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2869,6 +2891,7 @@ async fn shopping_split_partitions_staples_and_buys() {
                 recipe_id: recipe.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2939,6 +2962,7 @@ async fn shopping_split_all_staples() {
                 recipe_id: recipe.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -2996,6 +3020,7 @@ async fn shopping_split_preserves_source_breakdown() {
                     recipe_id: recipe.id.clone(),
                     servings_count: 1.0,
                     notes: None,
+                    day_of_note: None,
                 }],
             },
         )
@@ -3052,6 +3077,7 @@ async fn shopping_split_preserves_range_amounts() {
                 recipe_id: recipe.id,
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         },
     )
@@ -4297,6 +4323,56 @@ mod recipe_discovery {
     }
 }
 
+#[tokio::test]
+async fn template_from_meal_drops_day_of_note() {
+    let db = setup_db().await;
+    let person = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = RecipeService::create(&db, test_recipe_dto("Pasta"))
+        .await
+        .unwrap();
+    let meal = MealService::create(
+        &db,
+        CreateMealDto {
+            date: "2025-06-10".to_string(),
+            meal_type: MealType::Dinner,
+            order_index: 2,
+            servings: vec![PersonServingDto::Recipe {
+                person_id: person.id.clone(),
+                recipe_id: recipe.id.clone(),
+                servings_count: 1.0,
+                notes: Some("extra cheese".to_string()),
+                day_of_note: Some("Reheat two squares for 90 seconds".to_string()),
+            }],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(meal.servings.contains("day_of_note"), "{}", meal.servings);
+
+    let template = MealTemplateService::create_from_meal(&db, meal.id, "Pasta Night".to_string())
+        .await
+        .unwrap();
+
+    // The note describes one day's prep, so a reusable template does not carry it.
+    assert!(
+        !template.servings.contains("day_of_note"),
+        "{}",
+        template.servings
+    );
+    let servings: Vec<PersonServingDto> = serde_json::from_str(&template.servings).unwrap();
+    match &servings[0] {
+        PersonServingDto::Recipe {
+            notes, day_of_note, ..
+        } => {
+            assert_eq!(notes, &Some("extra cheese".to_string()));
+            assert_eq!(day_of_note, &None);
+        }
+        other => panic!("expected a recipe serving, got {other:?}"),
+    }
+}
+
 // --- Shopping guards: non-positive servings and deterministic output ---
 
 fn recipe_serving(person_id: &str, recipe_id: &str, servings_count: f64) -> PersonServingDto {
@@ -4305,6 +4381,7 @@ fn recipe_serving(person_id: &str, recipe_id: &str, servings_count: f64) -> Pers
         recipe_id: recipe_id.to_string(),
         servings_count,
         notes: None,
+        day_of_note: None,
     }
 }
 
@@ -6767,4 +6844,1243 @@ async fn scaled_and_adapted_children_copy_make_ahead() {
         stored.make_ahead_notes.as_deref(),
         Some("Reheat covered at 350F.")
     );
+}
+
+#[tokio::test]
+async fn prep_tables_round_trip_a_session_and_a_task() {
+    use fewd_lib::entities::{prep_session, prep_task};
+    use sea_orm::ActiveModelTrait;
+
+    let db = setup_db().await;
+    let now = chrono::Utc::now();
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+    prep_session::ActiveModel {
+        id: Set("session-1".to_string()),
+        date: Set(date),
+        title: Set("Sunday prep".to_string()),
+        notes: Set(None),
+        skipped_at: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let meal_ids = serde_json::to_string(&["meal-a", "meal-b"]).unwrap();
+    prep_task::ActiveModel {
+        id: Set("task-1".to_string()),
+        session_id: Set("session-1".to_string()),
+        order_index: Set(0),
+        text: Set("Chop onions".to_string()),
+        duration_minutes: Set(Some(15)),
+        recipe_id: Set(None),
+        meal_ids: Set(meal_ids),
+        person_ids: Set("[]".to_string()),
+        completed_at: Set(None),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let session = prep_session::Entity::find_by_id("session-1")
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.title, "Sunday prep");
+    assert_eq!(session.date, date);
+    assert_eq!(session.notes, None);
+    assert_eq!(session.skipped_at, None);
+
+    let task = prep_task::Entity::find_by_id("task-1")
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let ids: Vec<String> = serde_json::from_str(&task.meal_ids).unwrap();
+    assert_eq!(ids, ["meal-a", "meal-b"]);
+    assert_eq!(task.person_ids, "[]");
+    assert_eq!(task.duration_minutes, Some(15));
+    assert_eq!(task.completed_at, None);
+}
+
+// --- Prep session service ---
+
+mod prep_session_service_tests {
+    use super::{setup_db, test_person_dto, test_recipe_dto};
+    use fewd_lib::dto::{
+        CreateMealDto, CreatePrepSessionDto, MealType, PersonServingDto, PrepSessionDto,
+        PrepTaskInputDto, UpdateMealDto, UpdatePrepSessionDto,
+    };
+    use fewd_lib::entities::{person, prep_task};
+    use fewd_lib::services::meal_service::MealService;
+    use fewd_lib::services::person_service::PersonService;
+    use fewd_lib::services::prep_session_service::PrepSessionService;
+    use fewd_lib::services::prep_state::meal_prep;
+    use fewd_lib::services::recipe_service::RecipeService;
+    use fewd_lib::services::service_error::{ServiceError, ValidationError};
+    use sea_orm::{
+        ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter, Set,
+    };
+
+    fn task(text: &str) -> PrepTaskInputDto {
+        PrepTaskInputDto {
+            text: text.to_string(),
+            duration_minutes: None,
+            recipe_id: None,
+            meal_ids: vec![],
+            person_ids: vec![],
+            completed: None,
+        }
+    }
+
+    fn session_dto(tasks: Vec<PrepTaskInputDto>) -> CreatePrepSessionDto {
+        CreatePrepSessionDto {
+            date: "2026-12-27".to_string(),
+            title: "Sunday prep".to_string(),
+            notes: None,
+            tasks,
+        }
+    }
+
+    fn tasks_update(tasks: Vec<PrepTaskInputDto>) -> UpdatePrepSessionDto {
+        UpdatePrepSessionDto {
+            tasks: Some(tasks),
+            ..Default::default()
+        }
+    }
+
+    async fn make_meal(db: &DatabaseConnection, date: &str) -> String {
+        let person = PersonService::create(db, test_person_dto("Cook"))
+            .await
+            .unwrap();
+        MealService::create(
+            db,
+            CreateMealDto {
+                date: date.to_string(),
+                meal_type: MealType::Dinner,
+                order_index: 0,
+                servings: vec![PersonServingDto::Adhoc {
+                    person_id: person.id,
+                    adhoc_items: vec![],
+                    notes: None,
+                }],
+            },
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    fn texts(session: &PrepSessionDto) -> Vec<&str> {
+        session.tasks.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    fn done(session: &PrepSessionDto) -> Vec<bool> {
+        session
+            .tasks
+            .iter()
+            .map(|t| t.completed_at.is_some())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn prep_session_round_trips_with_ordered_tasks() {
+        let db = setup_db().await;
+        let meal_id = make_meal(&db, "2026-12-28").await;
+        let recipe = RecipeService::create(&db, test_recipe_dto("Egg cups"))
+            .await
+            .unwrap();
+        let person = PersonService::create(&db, test_person_dto("Helper"))
+            .await
+            .unwrap();
+
+        let mut first = task("  Bake egg cups ");
+        first.duration_minutes = Some(25);
+        first.recipe_id = Some(recipe.id.clone());
+        first.meal_ids = vec![meal_id.clone()];
+        first.person_ids = vec![person.id.clone()];
+        let mut dto = session_dto(vec![first, task("Chop onions")]);
+        dto.title = "  Sunday prep ".to_string();
+        dto.notes = Some("Radio on".to_string());
+
+        let created = PrepSessionService::create(&db, dto).await.unwrap();
+        assert_eq!(created.title, "Sunday prep");
+        assert_eq!(created.date, "2026-12-27");
+        assert_eq!(created.notes.as_deref(), Some("Radio on"));
+        assert_eq!(created.skipped_at, None);
+        assert_eq!(texts(&created), ["Bake egg cups", "Chop onions"]);
+        assert_eq!(
+            created
+                .tasks
+                .iter()
+                .map(|t| t.order_index)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(created.tasks[0].duration_minutes, Some(25));
+        assert_eq!(created.tasks[0].recipe_id.as_deref(), Some(&*recipe.id));
+        assert_eq!(created.tasks[0].meal_ids, [meal_id]);
+        assert_eq!(created.tasks[0].person_ids, [person.id]);
+        assert_eq!(done(&created), [false, false]);
+
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.id, created.id);
+        assert_eq!(texts(&stored), ["Bake egg cups", "Chop onions"]);
+        assert_eq!(stored.tasks[0].meal_ids, created.tasks[0].meal_ids);
+        assert!(PrepSessionService::get_by_id(&db, "missing")
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn reordering_tasks_keeps_their_completion() {
+        let db = setup_db().await;
+        let created = PrepSessionService::create(
+            &db,
+            session_dto(vec![task("Bake egg cups"), task("Chop onions")]),
+        )
+        .await
+        .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+
+        let updated = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            tasks_update(vec![task("Chop onions"), task("Bake egg cups")]),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(texts(&updated), ["Chop onions", "Bake egg cups"]);
+        assert_eq!(done(&updated), [false, true]);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done(&stored), [false, true]);
+    }
+
+    #[tokio::test]
+    async fn explicit_completed_overrides_carried_completion() {
+        let db = setup_db().await;
+        let created = PrepSessionService::create(
+            &db,
+            session_dto(vec![task("Bake egg cups"), task("Chop onions")]),
+        )
+        .await
+        .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+        let old_time = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .tasks[0]
+            .completed_at;
+
+        let mut cleared = task("Bake egg cups");
+        cleared.completed = Some(false);
+        let mut finished = task("Chop onions");
+        finished.completed = Some(true);
+        let updated = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            tasks_update(vec![cleared, finished]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done(&updated), [false, true]);
+
+        // Completing an already-complete task keeps its old time.
+        let mut again = task("Bake egg cups");
+        again.completed = Some(true);
+        let mut kept = task("Chop onions");
+        kept.completed = Some(true);
+        let first = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            tasks_update(vec![kept.clone(), again]),
+        )
+        .await
+        .unwrap();
+        let chop_time = updated.tasks[1].completed_at;
+        assert_eq!(first.tasks[0].completed_at, chop_time);
+        assert!(first.tasks[1].completed_at.is_some());
+        assert_ne!(first.tasks[1].completed_at, old_time);
+        let again_kept = PrepSessionService::update(
+            &db,
+            created.id,
+            tasks_update(vec![kept, {
+                let mut t = task("Bake egg cups");
+                t.completed = Some(true);
+                t
+            }]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            again_kept.tasks[1].completed_at,
+            first.tasks[1].completed_at
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_meal_id_in_a_task_is_rejected() {
+        let db = setup_db().await;
+        let mut bad = task("Bake egg cups");
+        bad.meal_ids = vec!["no-such-meal".to_string()];
+        let err = PrepSessionService::create(&db, session_dto(vec![bad]))
+            .await
+            .unwrap_err();
+        match err {
+            ServiceError::Validation(ValidationError::UnknownPrepTaskReference {
+                field,
+                kind,
+                id,
+            }) => {
+                assert_eq!(field, "tasks[1].meal_ids[1]");
+                assert_eq!(kind, "meal");
+                assert_eq!(id, "no-such-meal");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        let listed = PrepSessionService::list_for_date_range(
+            &db,
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(listed.is_empty(), "a rejected create stores nothing");
+    }
+
+    #[tokio::test]
+    async fn unknown_recipe_and_person_ids_are_rejected_and_inactive_people_are_known() {
+        let db = setup_db().await;
+        let mut bad_recipe = task("Bake");
+        bad_recipe.recipe_id = Some("no-recipe".to_string());
+        let err = PrepSessionService::create(&db, session_dto(vec![bad_recipe]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ServiceError::Validation(ValidationError::UnknownPrepTaskReference {
+                    kind: "recipe",
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
+        let mut bad_person = task("Bake");
+        bad_person.person_ids = vec!["no-person".to_string()];
+        let err = PrepSessionService::create(&db, session_dto(vec![bad_person]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ServiceError::Validation(ValidationError::UnknownPrepTaskReference {
+                    kind: "person",
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
+
+        let inactive = PersonService::create(&db, test_person_dto("Away"))
+            .await
+            .unwrap();
+        let mut model = person::Entity::find_by_id(inactive.id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        model.is_active = Set(false);
+        sea_orm::ActiveModelTrait::update(model, &db).await.unwrap();
+        let mut ok = task("Bake");
+        ok.person_ids = vec![inactive.id];
+        PrepSessionService::create(&db, session_dto(vec![ok]))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn blank_and_out_of_range_input_is_rejected_with_the_field_and_value() {
+        let db = setup_db().await;
+        let mut dto = session_dto(vec![]);
+        dto.title = "   ".to_string();
+        let err = PrepSessionService::create(&db, dto).await.unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ServiceError::Validation(ValidationError::EmptyField { field: "title" })
+            ),
+            "{err:?}"
+        );
+
+        let err = PrepSessionService::create(&db, session_dto(vec![task("ok"), task("  ")]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ServiceError::Validation(ValidationError::EmptyPrepTaskText { field }) if field == "tasks[2].text"),
+            "{err:?}"
+        );
+
+        let mut short = task("ok");
+        short.duration_minutes = Some(0);
+        let err = PrepSessionService::create(&db, session_dto(vec![short]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ServiceError::Validation(ValidationError::PrepTaskDurationTooShort { field, value: 0 }) if field == "tasks[1].duration_minutes"),
+            "{err:?}"
+        );
+
+        let mut bad_date = session_dto(vec![]);
+        bad_date.date = "nope".to_string();
+        let err = PrepSessionService::create(&db, bad_date).await.unwrap_err();
+        assert!(
+            matches!(&err, ServiceError::Validation(ValidationError::InvalidDate(d)) if d == "nope"),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn skip_and_unskip_set_and_clear_skipped_at() {
+        let db = setup_db().await;
+        let created = PrepSessionService::create(&db, session_dto(vec![task("Bake")]))
+            .await
+            .unwrap();
+        let skipped = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            UpdatePrepSessionDto {
+                skipped: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(skipped.skipped_at.is_some());
+        assert_eq!(texts(&skipped), ["Bake"]);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(stored.skipped_at.is_some());
+
+        let unskipped = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            UpdatePrepSessionDto {
+                skipped: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(unskipped.skipped_at, None);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.skipped_at, None);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_session_deletes_its_tasks() {
+        let db = setup_db().await;
+        let doomed = PrepSessionService::create(&db, session_dto(vec![task("A"), task("B")]))
+            .await
+            .unwrap();
+        let kept = PrepSessionService::create(&db, session_dto(vec![task("C")]))
+            .await
+            .unwrap();
+
+        PrepSessionService::delete(&db, doomed.id.clone())
+            .await
+            .unwrap();
+
+        assert!(PrepSessionService::get_by_id(&db, &doomed.id)
+            .await
+            .unwrap()
+            .is_none());
+        let orphans = prep_task::Entity::find()
+            .filter(prep_task::Column::SessionId.eq(doomed.id.clone()))
+            .all(&db)
+            .await
+            .unwrap();
+        assert!(orphans.is_empty());
+        let remaining = prep_task::Entity::find().all(&db).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session_id, kept.id);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_meal_removes_it_from_tasks_and_keeps_the_task() {
+        let db = setup_db().await;
+        let gone = make_meal(&db, "2026-12-28").await;
+        let stays = make_meal(&db, "2026-12-29").await;
+        let mut both = task("Shared prep");
+        both.meal_ids = vec![gone.clone(), stays.clone()];
+        let mut only = task("Solo prep");
+        only.meal_ids = vec![gone.clone()];
+        let created = PrepSessionService::create(&db, session_dto(vec![both, only]))
+            .await
+            .unwrap();
+
+        MealService::delete(&db, gone).await.unwrap();
+
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(texts(&stored), ["Shared prep", "Solo prep"]);
+        assert_eq!(stored.tasks[0].meal_ids, [stays]);
+        assert!(stored.tasks[1].meal_ids.is_empty());
+    }
+
+    fn recipe_serving(person_id: &str, recipe_id: &str, count: f64) -> PersonServingDto {
+        PersonServingDto::Recipe {
+            person_id: person_id.to_string(),
+            recipe_id: recipe_id.to_string(),
+            servings_count: count,
+            notes: None,
+            day_of_note: None,
+        }
+    }
+
+    // A recipe meal plus a session whose tasks are all attached to the meal.
+    struct RecipeMealFixture {
+        meal_id: String,
+        person_id: String,
+        recipe_a: String,
+        recipe_b: String,
+        session_id: String,
+    }
+
+    async fn recipe_meal_with_tasks(
+        db: &DatabaseConnection,
+        specs: &[(&str, Option<&str>, bool)],
+    ) -> RecipeMealFixture {
+        let person = PersonService::create(db, test_person_dto("Eater"))
+            .await
+            .unwrap();
+        let a = RecipeService::create(db, test_recipe_dto("Recipe A"))
+            .await
+            .unwrap();
+        let b = RecipeService::create(db, test_recipe_dto("Recipe B"))
+            .await
+            .unwrap();
+        let meal = MealService::create(
+            db,
+            CreateMealDto {
+                date: "2026-12-28".to_string(),
+                meal_type: MealType::Dinner,
+                order_index: 2,
+                servings: vec![recipe_serving(&person.id, &a.id, 1.0)],
+            },
+        )
+        .await
+        .unwrap();
+        let inputs = specs
+            .iter()
+            .map(|(text, recipe, completed)| {
+                let mut t = task(text);
+                t.meal_ids = vec![meal.id.clone()];
+                t.recipe_id = recipe.map(|r| match r {
+                    "A" => a.id.clone(),
+                    _ => b.id.clone(),
+                });
+                t.completed = Some(*completed);
+                t
+            })
+            .collect();
+        let session = PrepSessionService::create(db, session_dto(inputs))
+            .await
+            .unwrap();
+        RecipeMealFixture {
+            meal_id: meal.id,
+            person_id: person.id,
+            recipe_a: a.id,
+            recipe_b: b.id,
+            session_id: session.id,
+        }
+    }
+
+    async fn switch_serving(db: &DatabaseConnection, f: &RecipeMealFixture, to: &str, n: f64) {
+        MealService::update(
+            db,
+            f.meal_id.clone(),
+            UpdateMealDto {
+                date: None,
+                meal_type: None,
+                order_index: None,
+                servings: Some(vec![recipe_serving(&f.person_id, to, n)]),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn task_meal_ids(db: &DatabaseConnection, f: &RecipeMealFixture) -> Vec<Vec<String>> {
+        let session = PrepSessionService::get_by_id(db, &f.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        session.tasks.into_iter().map(|t| t.meal_ids).collect()
+    }
+
+    async fn meal_prep_states(db: &DatabaseConnection, f: &RecipeMealFixture) -> Vec<String> {
+        let meal = MealService::get_by_id(db, f.meal_id.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let sessions = PrepSessionService::list_serving_meals(db, std::slice::from_ref(&meal.id))
+            .await
+            .unwrap();
+        meal_prep(&meal, &sessions)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.state)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn changing_a_servings_recipe_detaches_a_completed_recipeless_task() {
+        let db = setup_db().await;
+        let f = recipe_meal_with_tasks(&db, &[("Chop onions", None, true)]).await;
+        assert_eq!(meal_prep_states(&db, &f).await, ["prepped"]);
+
+        switch_serving(&db, &f, &f.recipe_b, 1.0).await;
+
+        assert_eq!(task_meal_ids(&db, &f).await, [Vec::<String>::new()]);
+        assert_eq!(meal_prep_states(&db, &f).await, ["none_planned"]);
+    }
+
+    #[tokio::test]
+    async fn changing_a_servings_recipe_detaches_tasks_for_the_departed_recipe() {
+        let db = setup_db().await;
+        let f = recipe_meal_with_tasks(
+            &db,
+            &[
+                ("Bake A", Some("A"), false),
+                ("Bake A early", Some("A"), true),
+                ("Bake B", Some("B"), false),
+            ],
+        )
+        .await;
+
+        switch_serving(&db, &f, &f.recipe_b, 1.0).await;
+
+        let ids = task_meal_ids(&db, &f).await;
+        assert!(ids[0].is_empty() && ids[1].is_empty(), "{ids:?}");
+        assert_eq!(ids[2], std::slice::from_ref(&f.meal_id));
+    }
+
+    #[tokio::test]
+    async fn changing_a_servings_recipe_leaves_an_incomplete_recipeless_task_attached() {
+        let db = setup_db().await;
+        let f = recipe_meal_with_tasks(&db, &[("Chop onions", None, false)]).await;
+
+        switch_serving(&db, &f, &f.recipe_b, 1.0).await;
+
+        assert_eq!(task_meal_ids(&db, &f).await, [vec![f.meal_id.clone()]]);
+        assert_eq!(meal_prep_states(&db, &f).await, ["not_prepped"]);
+    }
+
+    #[tokio::test]
+    async fn changing_only_the_servings_count_leaves_tasks_attached() {
+        let db = setup_db().await;
+        let f = recipe_meal_with_tasks(
+            &db,
+            &[("Chop onions", None, true), ("Bake A", Some("A"), true)],
+        )
+        .await;
+
+        switch_serving(&db, &f, &f.recipe_a, 2.5).await;
+
+        let attached = vec![f.meal_id.clone()];
+        assert_eq!(task_meal_ids(&db, &f).await, [attached.clone(), attached]);
+        assert_eq!(meal_prep_states(&db, &f).await, ["prepped"]);
+    }
+
+    // A meal with the given servings plus one finished prep task that names no
+    // recipe and covers the meal. Returns the meal id and the session id.
+    async fn meal_with_finished_recipeless_task(
+        db: &DatabaseConnection,
+        servings: Vec<PersonServingDto>,
+    ) -> (String, String) {
+        let meal = MealService::create(
+            db,
+            CreateMealDto {
+                date: "2026-12-28".to_string(),
+                meal_type: MealType::Dinner,
+                order_index: 2,
+                servings,
+            },
+        )
+        .await
+        .unwrap();
+        let mut t = task("Chop onions");
+        t.meal_ids = vec![meal.id.clone()];
+        t.completed = Some(true);
+        let session = PrepSessionService::create(db, session_dto(vec![t]))
+            .await
+            .unwrap();
+        (meal.id, session.id)
+    }
+
+    async fn replace_servings(
+        db: &DatabaseConnection,
+        meal_id: &str,
+        servings: Vec<PersonServingDto>,
+    ) {
+        MealService::update(
+            db,
+            meal_id.to_string(),
+            UpdateMealDto {
+                date: None,
+                meal_type: None,
+                order_index: None,
+                servings: Some(servings),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn stored_task_meals(db: &DatabaseConnection, session_id: &str) -> Vec<String> {
+        PrepSessionService::get_by_id(db, session_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .tasks
+            .remove(0)
+            .meal_ids
+    }
+
+    async fn two_recipes_and_people(db: &DatabaseConnection) -> (String, String, String, String) {
+        let alice = PersonService::create(db, test_person_dto("Alice"))
+            .await
+            .unwrap();
+        let bob = PersonService::create(db, test_person_dto("Bob"))
+            .await
+            .unwrap();
+        let a = RecipeService::create(db, test_recipe_dto("Recipe A"))
+            .await
+            .unwrap();
+        let b = RecipeService::create(db, test_recipe_dto("Recipe B"))
+            .await
+            .unwrap();
+        (alice.id, bob.id, a.id, b.id)
+    }
+
+    #[tokio::test]
+    async fn swapping_one_of_two_shared_servings_detaches_a_completed_recipeless_task() {
+        let db = setup_db().await;
+        let (alice, bob, a, b) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) = meal_with_finished_recipeless_task(
+            &db,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&bob, &a, 1.0),
+            ],
+        )
+        .await;
+
+        replace_servings(
+            &db,
+            &meal_id,
+            vec![
+                recipe_serving(&alice, &b, 1.0),
+                recipe_serving(&bob, &a, 1.0),
+            ],
+        )
+        .await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+        let meal = MealService::get_by_id(&db, meal_id).await.unwrap().unwrap();
+        let sessions = PrepSessionService::list_serving_meals(&db, std::slice::from_ref(&meal.id))
+            .await
+            .unwrap();
+        let states: Vec<String> = meal_prep(&meal, &sessions)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.state)
+            .collect();
+        assert!(states.iter().all(|s| s != "prepped"), "{states:?}");
+    }
+
+    #[tokio::test]
+    async fn adding_a_second_recipe_detaches_a_completed_recipeless_task() {
+        let db = setup_db().await;
+        let (alice, _, a, b) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) =
+            meal_with_finished_recipeless_task(&db, vec![recipe_serving(&alice, &a, 1.0)]).await;
+
+        replace_servings(
+            &db,
+            &meal_id,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&alice, &b, 1.0),
+            ],
+        )
+        .await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn changing_an_adhoc_serving_to_a_recipe_detaches_a_completed_recipeless_task() {
+        let db = setup_db().await;
+        let (alice, _, a, _) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) = meal_with_finished_recipeless_task(
+            &db,
+            vec![PersonServingDto::Adhoc {
+                person_id: alice.clone(),
+                adhoc_items: vec![],
+                notes: None,
+            }],
+        )
+        .await;
+
+        replace_servings(&db, &meal_id, vec![recipe_serving(&alice, &a, 1.0)]).await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unreadable_stored_servings_detach_a_completed_recipeless_task() {
+        let db = setup_db().await;
+        let (alice, _, a, _) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) =
+            meal_with_finished_recipeless_task(&db, vec![recipe_serving(&alice, &a, 1.0)]).await;
+        let mut row = fewd_lib::entities::meal::Entity::find_by_id(meal_id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        row.servings = Set("not json".to_string());
+        sea_orm::ActiveModelTrait::update(row, &db).await.unwrap();
+
+        replace_servings(&db, &meal_id, vec![recipe_serving(&alice, &a, 1.0)]).await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+    }
+
+    fn adhoc_serving(person_id: &str, item: &str) -> PersonServingDto {
+        PersonServingDto::Adhoc {
+            person_id: person_id.to_string(),
+            adhoc_items: vec![fewd_lib::dto::IngredientDto {
+                name: item.to_string(),
+                prep: None,
+                amount: fewd_lib::dto::IngredientAmountDto::Single { value: 1.0 },
+                unit: "cup".to_string(),
+                notes: None,
+                or_alternative: None,
+            }],
+            notes: None,
+        }
+    }
+
+    // A meal with the given servings plus one finished task for it, with the
+    // given recipe and people. Returns the meal id and the session id.
+    async fn meal_with_finished_task(
+        db: &DatabaseConnection,
+        servings: Vec<PersonServingDto>,
+        recipe_id: Option<&str>,
+        person_ids: Vec<String>,
+    ) -> (String, String) {
+        let meal = MealService::create(
+            db,
+            CreateMealDto {
+                date: "2026-12-28".to_string(),
+                meal_type: MealType::Dinner,
+                order_index: 2,
+                servings,
+            },
+        )
+        .await
+        .unwrap();
+        let mut t = task("Prep");
+        t.meal_ids = vec![meal.id.clone()];
+        t.recipe_id = recipe_id.map(str::to_string);
+        t.person_ids = person_ids;
+        t.completed = Some(true);
+        let session = PrepSessionService::create(db, session_dto(vec![t]))
+            .await
+            .unwrap();
+        (meal.id, session.id)
+    }
+
+    #[tokio::test]
+    async fn adding_a_person_to_a_prepped_recipe_detaches_its_finished_task() {
+        let db = setup_db().await;
+        let (alice, bob, a, _) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) =
+            meal_with_finished_task(&db, vec![recipe_serving(&alice, &a, 1.0)], Some(&a), vec![])
+                .await;
+
+        replace_servings(
+            &db,
+            &meal_id,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&bob, &a, 1.0),
+            ],
+        )
+        .await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn changing_an_adhoc_servings_items_detaches_its_finished_task() {
+        let db = setup_db().await;
+        let (alice, _, _, _) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) =
+            meal_with_finished_task(&db, vec![adhoc_serving(&alice, "rice")], None, vec![]).await;
+
+        replace_servings(&db, &meal_id, vec![adhoc_serving(&alice, "pasta")]).await;
+
+        assert!(stored_task_meals(&db, &session_id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn removing_a_person_leaves_finished_tasks_attached() {
+        let db = setup_db().await;
+        let (alice, bob, a, _) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) = meal_with_finished_task(
+            &db,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&bob, &a, 1.0),
+            ],
+            None,
+            vec![],
+        )
+        .await;
+
+        replace_servings(&db, &meal_id, vec![recipe_serving(&alice, &a, 1.0)]).await;
+
+        assert_eq!(stored_task_meals(&db, &session_id).await, [meal_id]);
+    }
+
+    #[tokio::test]
+    async fn a_person_specific_finished_task_survives_another_persons_swap() {
+        let db = setup_db().await;
+        let (alice, bob, a, b) = two_recipes_and_people(&db).await;
+        let (meal_id, session_id) = meal_with_finished_task(
+            &db,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&bob, &a, 1.0),
+            ],
+            None,
+            vec![alice.clone()],
+        )
+        .await;
+
+        replace_servings(
+            &db,
+            &meal_id,
+            vec![
+                recipe_serving(&alice, &a, 1.0),
+                recipe_serving(&bob, &b, 1.0),
+            ],
+        )
+        .await;
+
+        assert_eq!(stored_task_meals(&db, &session_id).await, [meal_id]);
+    }
+
+    #[tokio::test]
+    async fn a_duplicated_task_keeps_completion_only_when_every_copy_was_done() {
+        let db = setup_db().await;
+        let make = |completed: bool| {
+            let mut t = task("Chop onions");
+            t.completed = Some(completed);
+            t
+        };
+        // The first copy is done and the second is not; one copy is resent.
+        let mixed = PrepSessionService::create(&db, session_dto(vec![make(true), make(false)]))
+            .await
+            .unwrap();
+        let updated =
+            PrepSessionService::update(&db, mixed.id, tasks_update(vec![task("Chop onions")]))
+                .await
+                .unwrap();
+        assert_eq!(done(&updated), [false]);
+
+        // Both copies are done; one copy is resent.
+        let both = PrepSessionService::create(&db, session_dto(vec![make(true), make(true)]))
+            .await
+            .unwrap();
+        let updated =
+            PrepSessionService::update(&db, both.id, tasks_update(vec![task("Chop onions")]))
+                .await
+                .unwrap();
+        assert_eq!(done(&updated), [true]);
+
+        // Resending both copies keeps each one's own state.
+        let kept = PrepSessionService::create(&db, session_dto(vec![make(true), make(false)]))
+            .await
+            .unwrap();
+        let updated = PrepSessionService::update(
+            &db,
+            kept.id,
+            tasks_update(vec![task("Chop onions"), task("Chop onions")]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done(&updated), [true, false]);
+    }
+
+    #[tokio::test]
+    async fn set_task_completed_toggles_and_returns_the_stored_task() {
+        let db = setup_db().await;
+        let created = PrepSessionService::create(&db, session_dto(vec![task("Bake")]))
+            .await
+            .unwrap();
+        let id = created.tasks[0].id.clone();
+
+        let completed = PrepSessionService::set_task_completed(&db, &id, true)
+            .await
+            .unwrap();
+        assert_eq!(completed.id, id);
+        assert!(completed.completed_at.is_some());
+        let stored = prep_task::Entity::find_by_id(id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.completed_at, completed.completed_at);
+
+        let again = PrepSessionService::set_task_completed(&db, &id, true)
+            .await
+            .unwrap();
+        assert_eq!(again.completed_at, completed.completed_at);
+
+        let cleared = PrepSessionService::set_task_completed(&db, &id, false)
+            .await
+            .unwrap();
+        assert_eq!(cleared.completed_at, None);
+        let stored = prep_task::Entity::find_by_id(id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.completed_at, None);
+
+        assert!(PrepSessionService::set_task_completed(&db, "missing", true)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn update_without_tasks_leaves_the_task_list_alone() {
+        let db = setup_db().await;
+        let created =
+            PrepSessionService::create(&db, session_dto(vec![task("First"), task("Second")]))
+                .await
+                .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[1].id, true)
+            .await
+            .unwrap();
+
+        let updated = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            UpdatePrepSessionDto {
+                title: Some("Renamed".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(updated.title, "Renamed");
+        assert_eq!(texts(&updated), ["First", "Second"]);
+        assert_eq!(done(&updated), [false, true]);
+        let ids: Vec<_> = updated.tasks.iter().map(|t| t.id.clone()).collect();
+        let original: Vec<_> = created.tasks.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, original);
+    }
+
+    #[tokio::test]
+    async fn duplicate_task_text_carries_completion_one_for_one() {
+        let db = setup_db().await;
+        let created =
+            PrepSessionService::create(&db, session_dto(vec![task("Chop"), task("Chop")]))
+                .await
+                .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+
+        let updated = PrepSessionService::update(
+            &db,
+            created.id,
+            tasks_update(vec![task("Chop"), task("Chop")]),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            updated
+                .tasks
+                .iter()
+                .filter(|t| t.completed_at.is_some())
+                .count(),
+            1
+        );
+        assert_eq!(done(&updated), [true, false]);
+    }
+
+    #[tokio::test]
+    async fn same_text_tasks_for_different_meals_keep_their_own_completion_when_reordered() {
+        let db = setup_db().await;
+        let monday = make_meal(&db, "2026-12-28").await;
+        let tuesday = make_meal(&db, "2026-12-29").await;
+        let for_meal = |meal: &String| {
+            let mut t = task("Chop onions");
+            t.meal_ids = vec![meal.clone()];
+            t
+        };
+        let created = PrepSessionService::create(
+            &db,
+            session_dto(vec![for_meal(&monday), for_meal(&tuesday)]),
+        )
+        .await
+        .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+
+        let updated = PrepSessionService::update(
+            &db,
+            created.id.clone(),
+            tasks_update(vec![for_meal(&tuesday), for_meal(&monday)]),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(updated.tasks[0].meal_ids, [tuesday]);
+        assert_eq!(done(&updated), [false, true]);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done(&stored), [false, true]);
+    }
+
+    #[tokio::test]
+    async fn changing_a_completed_tasks_meals_drops_its_completion() {
+        let db = setup_db().await;
+        let monday = make_meal(&db, "2026-12-28").await;
+        let tuesday = make_meal(&db, "2026-12-29").await;
+        let mut original = task("Chop onions");
+        original.meal_ids = vec![monday.clone()];
+        let created = PrepSessionService::create(&db, session_dto(vec![original]))
+            .await
+            .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+
+        let mut moved = task("Chop onions");
+        moved.meal_ids = vec![monday, tuesday];
+        let updated =
+            PrepSessionService::update(&db, created.id.clone(), tasks_update(vec![moved]))
+                .await
+                .unwrap();
+
+        assert_eq!(done(&updated), [false]);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done(&stored), [false]);
+    }
+
+    #[tokio::test]
+    async fn reordering_a_tasks_meal_ids_keeps_its_completion() {
+        let db = setup_db().await;
+        let monday = make_meal(&db, "2026-12-28").await;
+        let tuesday = make_meal(&db, "2026-12-29").await;
+        let mut original = task("Chop onions");
+        original.meal_ids = vec![monday.clone(), tuesday.clone()];
+        let created = PrepSessionService::create(&db, session_dto(vec![original]))
+            .await
+            .unwrap();
+        PrepSessionService::set_task_completed(&db, &created.tasks[0].id, true)
+            .await
+            .unwrap();
+
+        let mut reordered = task("Chop onions");
+        reordered.meal_ids = vec![tuesday, monday];
+        let updated =
+            PrepSessionService::update(&db, created.id.clone(), tasks_update(vec![reordered]))
+                .await
+                .unwrap();
+
+        assert_eq!(done(&updated), [true]);
+        let stored = PrepSessionService::get_by_id(&db, &created.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done(&stored), [true]);
+    }
+
+    #[tokio::test]
+    async fn list_queries_filter_by_date_and_by_served_meal() {
+        let db = setup_db().await;
+        let meal = make_meal(&db, "2026-12-28").await;
+        let mut serving = task("Cook for meal");
+        serving.meal_ids = vec![meal.clone()];
+        let mut early = session_dto(vec![serving, task("Other")]);
+        early.date = "2026-12-20".to_string();
+        let early = PrepSessionService::create(&db, early).await.unwrap();
+        let late = PrepSessionService::create(&db, session_dto(vec![task("Unrelated")]))
+            .await
+            .unwrap();
+
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let ranged = PrepSessionService::list_for_date_range(&db, day(20), day(27))
+            .await
+            .unwrap();
+        assert_eq!(
+            ranged.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+            [early.id.clone(), late.id.clone()]
+        );
+        let narrow = PrepSessionService::list_for_date_range(&db, day(21), day(27))
+            .await
+            .unwrap();
+        assert_eq!(narrow.len(), 1);
+        assert_eq!(texts(&narrow[0]), ["Unrelated"]);
+
+        let serving_meal = PrepSessionService::list_serving_meals(&db, &[meal])
+            .await
+            .unwrap();
+        assert_eq!(serving_meal.len(), 1);
+        assert_eq!(serving_meal[0].id, early.id);
+        assert_eq!(texts(&serving_meal[0]), ["Cook for meal", "Other"]);
+        assert!(PrepSessionService::list_serving_meals(&db, &[])
+            .await
+            .unwrap()
+            .is_empty());
+    }
 }
