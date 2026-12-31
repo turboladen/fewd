@@ -350,8 +350,13 @@ export function formatServings(servings: number, portionSize: PortionSize | null
   return `${servings} (${portionSize.value} ${portionSize.unit} each)`
 }
 
+/**
+ * Display string for an amount. Empty for a single 0, which means the recipe
+ * gives no amount ("salt to taste").
+ */
 export function formatAmount(amount: IngredientAmount): string {
   if (amount.type === 'single') {
+    if (amount.value === 0) return ''
     return amount.value % 1 === 0
       ? String(amount.value)
       : amount.value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')

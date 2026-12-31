@@ -117,6 +117,26 @@ describe('RecipeDetailPage', () => {
     expect(screen.getByRole('heading', { name: 'Instructions' })).toBeInTheDocument()
   })
 
+  it('shows the note that marks macros as estimated', async () => {
+    const pasta = makeRecipe({
+      id: 'r1',
+      name: 'Pasta',
+      nutrition_per_serving: JSON.stringify({
+        calories: 475,
+        protein_grams: 31,
+        carbs_grams: 49,
+        fat_grams: 17,
+        notes: 'Estimated from the ingredients',
+      }),
+    })
+    mockJson('GET', '/api/recipes/r1', pasta)
+
+    renderDetail()
+
+    expect(await screen.findByText('475 cal')).toBeInTheDocument()
+    expect(screen.getByText('Estimated from the ingredients')).toBeInTheDocument()
+  })
+
   it('resolves a recipe from a slug-based URL', async () => {
     // Backend accepts either a UUID or a slug on the recipes/:id_or_slug route.
     // This test shadows that: the page URL is /recipes/pasta and the fetch fires

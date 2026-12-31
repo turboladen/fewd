@@ -7,8 +7,8 @@
 //!   bidirectional value types (`IngredientOut`, `TimeOut`, …), and the
 //!   low-level conversion helpers both directions use.
 //! - [`recipes`] — recipe list/full payloads plus `create_recipe`,
-//!   `update_recipe`, `adapt_recipe`, `favorite_recipe`, `rate_recipe`, and
-//!   `unrate_recipe` input.
+//!   `update_recipe`, `adapt_recipe`, `favorite_recipe`, `rate_recipe`,
+//!   `unrate_recipe`, and `read_recipe_page` input.
 //! - [`diet_tags`] — canonical diet-tag vocabulary backing the
 //!   `list_diet_tags` tool and the `fewd://diet-tags` resource.
 //! - [`meals`] — meal list payload, `create_meal` input, and the
@@ -63,7 +63,7 @@ pub(super) use prompts::WeeklyDinnerPlanArgs;
 pub(super) use recipes::{
     adapt_recipe_input_to_spec, create_recipe_input_to_dto, favorite_recipe_input_to_dto,
     rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full, update_recipe_input_to_dto,
-    AdaptRecipeInput, CreateRecipeInput, FavoriteRecipeInput, ImportRecipeUrlInput,
-    RateRecipeInput, SearchRecipesParams, UnrateRecipeInput, UpdateRecipeInput,
+    AdaptRecipeInput, CreateRecipeInput, FavoriteRecipeInput, RateRecipeInput, ReadRecipePageInput,
+    RecipePageOut, SearchRecipesParams, UnrateRecipeInput, UpdateRecipeInput,
 };
 pub(super) use shopping::shopping_item_from_dto;

@@ -21,6 +21,13 @@ describe('IngredientLineText', () => {
     expect(container.textContent).toBe('8 whole flour tortillas')
   })
 
+  it('leaves out an unspecified (zero) amount', () => {
+    const { container } = render(
+      <IngredientLineText ingredient={ing('salt', 0, '', { prep: 'to taste' })} />,
+    )
+    expect(container.textContent).toBe('salt, to taste')
+  })
+
   it('appends parenthesized notes when present', () => {
     const { container } = render(
       <IngredientLineText

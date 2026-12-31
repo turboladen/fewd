@@ -1,7 +1,9 @@
+use std::collections::VecDeque;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use serde::Serialize;
+use serde_json::Value;
 use url::Url;
 
 use crate::dto::CreateRecipeDto;
@@ -14,6 +16,18 @@ pub struct ImportResult {
     pub recipe: CreateRecipeDto,
     pub input_tokens: u64,
     pub output_tokens: u64,
+}
+
+/// The recipe text of a web page, as [`RecipeImportService::read_page`]
+/// returns it.
+#[derive(Debug)]
+pub struct PageText {
+    /// The page's schema.org recipe data when it has any, otherwise its
+    /// visible text.
+    pub text: String,
+    /// True when the page was too long to return whole, so the end of its text
+    /// is missing.
+    pub truncated: bool,
 }
 
 /// Errors that can occur during recipe import
@@ -62,25 +76,43 @@ impl From<ClaudeError> for ImportError {
 }
 
 const MAX_CONTENT_CHARS: usize = 50_000;
+/// How much of a page's HTML is parsed for visible text.
+const MAX_HTML_BYTES: usize = 2 * 1024 * 1024;
 pub const MIN_CONTENT_CHARS: usize = 50;
 
 pub struct RecipeImportService;
 
 impl RecipeImportService {
-    /// Fetch a URL and extract a recipe via AI
-    pub async fn import_from_url(
-        api_key: &str,
-        model: &str,
-        url: &str,
-    ) -> Result<ImportResult, ImportError> {
+    /// Fetch a recipe page and return the text a reader needs to extract the
+    /// recipe from it. No model is called, so this needs no API key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ImportError::NetworkError`] or [`ImportError::PrivateNetwork`]
+    /// when the page cannot be fetched, and [`ImportError::ContentTooShort`]
+    /// when it holds too little text to be a recipe.
+    pub async fn read_page(url: &str) -> Result<PageText, ImportError> {
         let html = Self::fetch_url(url).await?;
-        let content = Self::extract_content(&html);
+        Self::page_text(&html)
+    }
 
-        if content.len() < MIN_CONTENT_CHARS {
+    /// Reduce a page's HTML to its recipe text, cut at [`MAX_CONTENT_CHARS`].
+    fn page_text(html: &str) -> Result<PageText, ImportError> {
+        let content = match extract_jsonld_recipe(html) {
+            Some(text) => PageText {
+                text,
+                truncated: false,
+            },
+            None => visible_text(html),
+        };
+        if content.text.trim().len() < MIN_CONTENT_CHARS {
             return Err(ImportError::ContentTooShort);
         }
-
-        Self::extract_recipe_with_ai(api_key, model, &content, "url_import").await
+        let text = truncate_content(&content.text, MAX_CONTENT_CHARS);
+        Ok(PageText {
+            truncated: content.truncated || text.len() < content.text.len(),
+            text: text.to_string(),
+        })
     }
 
     /// Read a PDF file and extract a recipe via AI
@@ -118,16 +150,10 @@ impl RecipeImportService {
     }
 
     pub async fn fetch_url(url: &str) -> Result<String, ImportError> {
-        validate_url(url).await?;
+        let target = validate_url(url).await?;
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| ImportError::NetworkError(e.to_string()))?;
-
-        let response = client
-            .get(url)
+        let response = pinned_client(&target)?
+            .get(target.url)
             .header("User-Agent", "fewd-meal-planner/0.1")
             .send()
             .await
@@ -161,10 +187,7 @@ impl RecipeImportService {
             return jsonld;
         }
 
-        // Cap raw HTML before parsing to prevent excessive memory use (2 MB)
-        let capped = truncate_content(html, 2 * 1024 * 1024);
-        let text = html2text::from_read(capped.as_bytes(), 120).unwrap_or_default();
-        truncate_content(&text, MAX_CONTENT_CHARS).to_string()
+        truncate_content(&visible_text(html).text, MAX_CONTENT_CHARS).to_string()
     }
 
     fn read_pdf(path: &str) -> Result<String, String> {
@@ -269,12 +292,28 @@ Rules:
     }
 }
 
-/// Validate that a URL is safe to fetch (no SSRF to internal networks)
-async fn validate_url(raw: &str) -> Result<(), ImportError> {
-    let parsed =
+/// A URL that passed [`validate_url`], with the addresses that were checked.
+#[derive(Debug)]
+struct FetchTarget {
+    url: Url,
+    addrs: Vec<SocketAddr>,
+}
+
+/// Validate that a URL is safe to fetch (no SSRF to internal networks).
+///
+/// Connect only to the returned addresses: a second DNS lookup can answer
+/// differently from the one checked here.
+///
+/// # Errors
+///
+/// Returns [`ImportError::PrivateNetwork`] when any address of the host is
+/// private, and [`ImportError::NetworkError`] when the URL is not http(s) or
+/// its host does not resolve.
+async fn validate_url(raw: &str) -> Result<FetchTarget, ImportError> {
+    let url =
         Url::parse(raw).map_err(|e| ImportError::NetworkError(format!("Invalid URL: {}", e)))?;
 
-    match parsed.scheme() {
+    match url.scheme() {
         "http" | "https" => {}
         scheme => {
             return Err(ImportError::NetworkError(format!(
@@ -284,37 +323,46 @@ async fn validate_url(raw: &str) -> Result<(), ImportError> {
         }
     }
 
-    let host = parsed
+    let host = url
         .host_str()
-        .ok_or_else(|| ImportError::NetworkError("URL has no host".to_string()))?;
+        .ok_or_else(|| ImportError::NetworkError("URL has no host".to_string()))?
+        .to_string();
 
-    // Resolve hostname to check for private IPs (use spawn_blocking to avoid
-    // blocking the Tokio worker thread during DNS resolution)
-    let addrs: Vec<IpAddr> = match host.parse::<IpAddr>() {
-        Ok(ip) => vec![ip],
-        Err(_) => {
-            let host_owned = host.to_string();
-            tokio::task::spawn_blocking(move || {
-                use std::net::ToSocketAddrs;
-                (host_owned.as_str(), 0u16)
-                    .to_socket_addrs()
-                    .map(|iter| iter.map(|sa| sa.ip()).collect::<Vec<_>>())
-            })
-            .await
-            // spawn_blocking panicked — treat as DNS failure, allow through
-            .unwrap_or(Ok(vec![]))
-            // DNS resolution failed — allow through (reqwest will fail with a clear error)
-            .unwrap_or_default()
-        }
-    };
-
-    for addr in &addrs {
-        if is_private_ip(addr) {
-            return Err(ImportError::PrivateNetwork(host.to_string()));
-        }
+    // `socket_addrs` reads IP literals, bracketed IPv6 included, without a
+    // lookup. Names go through blocking DNS, which must stay off the Tokio
+    // worker threads.
+    let lookup = url.clone();
+    let addrs = tokio::task::spawn_blocking(move || lookup.socket_addrs(|| None))
+        .await
+        .map_err(|e| ImportError::NetworkError(e.to_string()))?
+        .map_err(|e| ImportError::NetworkError(format!("Could not resolve {}: {}", host, e)))?;
+    if addrs.is_empty() {
+        return Err(ImportError::NetworkError(format!(
+            "Could not resolve {}",
+            host
+        )));
     }
 
-    Ok(())
+    if addrs.iter().any(|addr| is_private_ip(&addr.ip())) {
+        return Err(ImportError::PrivateNetwork(host));
+    }
+
+    Ok(FetchTarget { url, addrs })
+}
+
+/// Build an HTTP client that reaches the target's host only at its checked
+/// addresses.
+fn pinned_client(target: &FetchTarget) -> Result<reqwest::Client, ImportError> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none());
+    // An IP literal needs no pin, because reqwest never looks it up.
+    if let Some(domain) = target.url.domain() {
+        builder = builder.resolve_to_addrs(domain, &target.addrs);
+    }
+    builder
+        .build()
+        .map_err(|e| ImportError::NetworkError(e.to_string()))
 }
 
 fn is_private_ip(ip: &IpAddr) -> bool {
@@ -329,6 +377,10 @@ fn is_private_ip(ip: &IpAddr) -> bool {
             // CGNAT 100.64/10
         }
         IpAddr::V6(v6) => {
+            // The system connects ::ffff:a.b.c.d to the IPv4 address a.b.c.d.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_ip(&IpAddr::V4(v4));
+            }
             v6.is_loopback()                         // ::1
                 || v6.is_unspecified()               // ::
                 || {
@@ -340,8 +392,24 @@ fn is_private_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// Extract JSON-LD recipe data from HTML if present
+/// Render the text a reader sees. `truncated` is set when the HTML was longer
+/// than [`MAX_HTML_BYTES`] and only its start was rendered.
+fn visible_text(html: &str) -> PageText {
+    // Parsing takes far more memory than the HTML itself, hence the cap.
+    let capped = truncate_content(html, MAX_HTML_BYTES);
+    PageText {
+        text: html2text::from_read(capped.as_bytes(), 120).unwrap_or_default(),
+        truncated: capped.len() < html.len(),
+    }
+}
+
+/// Extract JSON-LD recipe data from HTML if present.
+///
+/// A block listing ingredients wins over an earlier one that only mentions
+/// recipes, such as a breadcrumb trail linking to `/recipes/`. A block longer
+/// than [`MAX_CONTENT_CHARS`] is reduced to its recipe.
 fn extract_jsonld_recipe(html: &str) -> Option<String> {
+    let mut first_mention = None;
     // Look for <script type="application/ld+json"> blocks
     let mut search_from = 0;
     while let Some(start) = html[search_from..].find("<script type=\"application/ld+json\">") {
@@ -352,11 +420,18 @@ fn extract_jsonld_recipe(html: &str) -> Option<String> {
             let json_str = &html[content_start..content_start + end];
 
             // Check if this JSON-LD contains recipe data
-            if json_str.contains("Recipe") || json_str.contains("recipe") {
-                return Some(format!(
-                    "JSON-LD structured recipe data:\n{}",
-                    json_str.trim()
-                ));
+            if json_str.contains("\"recipeIngredient\"") {
+                let labeled = label_jsonld(json_str);
+                if labeled.len() <= MAX_CONTENT_CHARS {
+                    return Some(labeled);
+                }
+                let recipe = isolate_recipe(json_str);
+                return Some(recipe.map_or(labeled, |json| label_jsonld(&json)));
+            }
+            if first_mention.is_none()
+                && (json_str.contains("Recipe") || json_str.contains("recipe"))
+            {
+                first_mention = Some(label_jsonld(json_str));
             }
 
             search_from = content_start + end;
@@ -365,7 +440,37 @@ fn extract_jsonld_recipe(html: &str) -> Option<String> {
         }
     }
 
+    first_mention
+}
+
+/// Reduce a JSON-LD block to the outermost object that lists ingredients,
+/// without the fields that hold reader comments or video transcripts. Returns
+/// `None` when the block is not valid JSON or has no such object.
+fn isolate_recipe(json: &str) -> Option<String> {
+    let root: Value = serde_json::from_str(json).ok()?;
+    // Searching level by level finds the page's own recipe before one nested
+    // inside another object, such as a related recipe.
+    let mut queue = VecDeque::from([root]);
+    while let Some(value) = queue.pop_front() {
+        match value {
+            Value::Object(mut fields) => {
+                if fields.contains_key("recipeIngredient") {
+                    for bulky in ["review", "reviews", "comment", "video"] {
+                        fields.remove(bulky);
+                    }
+                    return Some(Value::Object(fields).to_string());
+                }
+                queue.extend(fields.into_iter().map(|(_, value)| value));
+            }
+            Value::Array(items) => queue.extend(items),
+            _ => {}
+        }
+    }
     None
+}
+
+fn label_jsonld(json: &str) -> String {
+    format!("JSON-LD structured recipe data:\n{}", json.trim())
 }
 
 fn truncate_content(content: &str, max_chars: usize) -> &str {
@@ -392,6 +497,141 @@ mod tests {
         let result = extract_jsonld_recipe(html);
         assert!(result.is_some());
         assert!(result.unwrap().contains("Recipe"));
+    }
+
+    #[test]
+    fn jsonld_with_ingredients_wins_over_an_earlier_mention() {
+        let html = r#"<html><head>
+            <script type="application/ld+json">{"@type":"BreadcrumbList","item":"/recipes/quiche"}</script>
+            <script type="application/ld+json">{"@type":"Recipe","recipeIngredient":["3 large eggs"]}</script>
+            </head></html>"#;
+        let found = extract_jsonld_recipe(html).expect("page has recipe data");
+        assert!(found.contains("3 large eggs"), "{found}");
+    }
+
+    #[test]
+    fn page_text_returns_the_visible_text_of_a_page_without_jsonld() {
+        let html = "<html><body><h1>Potato Crust Quiche</h1>\
+            <p>500g baby potatoes, 3 large eggs, 4 large egg whites</p></body></html>";
+        let page = RecipeImportService::page_text(html).expect("page has enough text");
+        assert!(page.text.contains("4 large egg whites"), "{}", page.text);
+        assert!(!page.truncated);
+    }
+
+    #[test]
+    fn page_text_rejects_a_page_with_too_little_text() {
+        // A login wall or a script-rendered page leaves almost nothing.
+        let result = RecipeImportService::page_text("<html><body><p>Log in</p></body></html>");
+        assert!(matches!(result, Err(ImportError::ContentTooShort)));
+    }
+
+    #[test]
+    fn page_text_caps_long_jsonld_and_says_so() {
+        let html = format!(
+            r#"<script type="application/ld+json">{{"recipeIngredient":["egg"],"recipeInstructions":"{}"}}</script>"#,
+            "x".repeat(MAX_CONTENT_CHARS)
+        );
+        let page = RecipeImportService::page_text(&html).expect("page has enough text");
+        assert!(page.truncated);
+        assert_eq!(page.text.len(), MAX_CONTENT_CHARS);
+    }
+
+    #[test]
+    fn page_text_says_when_visible_text_was_cut() {
+        let html = format!(
+            "<html><body><p>{}</p><p>3 large eggs</p></body></html>",
+            "story ".repeat(MAX_CONTENT_CHARS / 4)
+        );
+        let page = RecipeImportService::page_text(&html).expect("page has enough text");
+        assert!(!page.text.contains("3 large eggs"));
+        assert!(page.truncated);
+    }
+
+    #[test]
+    fn page_text_says_when_the_html_itself_was_cut() {
+        // The markup fills the parsing cap, so the visible text stays short.
+        let html = format!(
+            "<html><body><p>{}</p><!--{}--><p>3 large eggs</p></body></html>",
+            "A long story about breakfast. ".repeat(4),
+            "x".repeat(MAX_HTML_BYTES)
+        );
+        let page = RecipeImportService::page_text(&html).expect("page has enough text");
+        assert!(!page.text.contains("3 large eggs"));
+        assert!(page.truncated);
+    }
+
+    #[test]
+    fn page_text_keeps_the_recipe_of_an_oversized_jsonld_graph() {
+        let filler = "x".repeat(MAX_CONTENT_CHARS);
+        let html = format!(
+            r#"<script type="application/ld+json">{{"@graph":[
+                {{"@type":"Article","articleBody":"{filler}"}},
+                {{"@type":"Recipe","name":"Quiche","review":[{{"reviewBody":"{filler}"}}],
+                  "recipeIngredient":["3 large eggs"],"recipeInstructions":"Whisk and bake."}}
+            ]}}</script>"#
+        );
+        let page = RecipeImportService::page_text(&html).expect("page has enough text");
+        assert!(page.text.contains("3 large eggs"));
+        assert!(page.text.contains("Whisk and bake."));
+        assert!(!page.truncated);
+    }
+
+    #[tokio::test]
+    async fn validate_url_rejects_private_ip_literals() {
+        for url in [
+            "http://127.0.0.1:3000/",
+            "http://[::1]:3000/",
+            "http://[::ffff:127.0.0.1]:3000/api/people",
+            "http://[::ffff:192.168.1.10]/",
+            "http://[fd00::1]/",
+            "http://localhost:3000/",
+        ] {
+            let result = validate_url(url).await;
+            assert!(
+                matches!(result, Err(ImportError::PrivateNetwork(_))),
+                "{url} was not rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_url_returns_the_checked_address_and_port() {
+        for (url, addr) in [
+            ("https://93.184.216.34/recipe", "93.184.216.34:443"),
+            ("http://[2606:4700::1]:8080/", "[2606:4700::1]:8080"),
+        ] {
+            let target = validate_url(url).await.expect("public address");
+            assert_eq!(target.addrs, [addr.parse::<SocketAddr>().unwrap()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_url_rejects_a_host_that_does_not_resolve() {
+        let result = validate_url("http://fewd-test.invalid/").await;
+        assert!(matches!(result, Err(ImportError::NetworkError(_))));
+    }
+
+    #[tokio::test]
+    async fn pinned_client_connects_to_the_checked_address() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await;
+            let reply = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\npinned";
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        });
+
+        // `.invalid` never resolves, so only the pinned address can answer.
+        let target = FetchTarget {
+            url: Url::parse(&format!("http://fewd-test.invalid:{}/", addr.port())).unwrap(),
+            addrs: vec![addr],
+        };
+        let client = pinned_client(&target).expect("client builds");
+        let body = client.get(target.url).send().await.unwrap().text().await;
+        assert_eq!(body.unwrap(), "pinned");
     }
 
     #[test]

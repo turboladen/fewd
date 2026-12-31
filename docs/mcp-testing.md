@@ -293,6 +293,36 @@ State-changing. Be aware that calls land in the live DB — clean up afterward o
 
 Expect: the full created recipe with its auto-generated slug (probably `test-recipe`). Ingredient `amount` is a tagged union — use `{"kind": "single", "value": N}` for an exact amount or `{"kind": "range", "min": N, "max": M}` for a range.
 
+**Happy path — extracted from a caption:**
+
+```json
+{
+  "name": "Potato Crust Quiche",
+  "source": "instagram",
+  "servings": 2,
+  "portion_size": { "value": 2, "unit": "slices" },
+  "total_time": { "value": 65, "unit": "minutes" },
+  "instructions": "1. Roast the potatoes.\n2. Press into a crust.\n3. Fill and bake.",
+  "ingredients": [
+    {
+      "name": "baby potatoes, cut into 2cm cubes",
+      "amount": { "kind": "single", "value": 500 },
+      "unit": "g"
+    },
+    { "name": "spray oil", "amount": { "kind": "single", "value": 0 } }
+  ],
+  "nutrition_per_serving": {
+    "calories": 475,
+    "protein_grams": 31,
+    "carbs_grams": 49,
+    "fat_grams": 17
+  },
+  "tags": ["breakfast", "high-protein"]
+}
+```
+
+Expect: the macros come back unchanged, and the first ingredient is stored as name "baby potatoes" with prep "cut into 2cm cubes". `search_recipes` with `{"tags": ["breakfast"]}` finds it.
+
 **Error path — missing required field:**
 
 ```json
@@ -348,6 +378,30 @@ Expect: tool-level error citing "servings must be >= 1."
 ```
 
 Expect: tool-level error mentioning the bad slug AND pointing at `search_recipes`.
+
+---
+
+### `read_recipe_page`
+
+Read-only. The server fetches the page and returns its recipe text. The client extracts the recipe and saves it with `create_recipe`.
+
+**Happy path:** pass the URL of a public recipe page.
+
+```json
+{ "url": "https://example.com/recipes/quiche" }
+```
+
+Expect: `source_url`, `truncated`, and `text`, which holds the page's schema.org recipe data when it has any and its visible text otherwise. No recipe is created, and no Anthropic API key is needed.
+
+**Error path — private address:**
+
+```json
+{ "url": "http://192.168.1.1/recipe" }
+```
+
+Expect: tool-level error naming the host and saying private addresses are not allowed.
+
+**Error path — page behind a login:** pass a page that needs a sign-in. Expect: a tool-level error, or text with no recipe in it, and Claude should ask for the pasted text or a screenshot.
 
 ---
 
