@@ -41,6 +41,9 @@ impl std::error::Error for ServiceError {}
 
 impl std::error::Error for ValidationError {}
 
+/// The days a cooked dish may be recorded as keeping, inclusive.
+pub const KEEPS_DAYS_RANGE: std::ops::RangeInclusive<i32> = 0..=365;
+
 /// Names the domain rule a write broke. Every variant's `Display` message is
 /// shown to callers verbatim: it opens with the name of the input field at
 /// fault (`rating`, `prep_time`, ...) and says how to fix the value.
@@ -75,6 +78,9 @@ pub enum ValidationError {
         max: i32,
         value: i32,
     },
+    /// A recipe's `keeps_days` is outside 0 to 365. Carries the value as the
+    /// caller sent it.
+    KeepsDaysOutOfRange(i32),
     /// A required field is empty or whitespace-only.
     EmptyField { field: &'static str },
     /// An ingredient or ad-hoc item has an empty or whitespace-only name.
@@ -128,6 +134,12 @@ impl std::fmt::Display for ValidationError {
                 f,
                 "{field} must be a whole number from {min} to {max} (got {value})."
             ),
+            Self::KeepsDaysOutOfRange(value) => write!(
+                f,
+                "keeps_days must be a whole number of days from {} to {} (got {value}).",
+                KEEPS_DAYS_RANGE.start(),
+                KEEPS_DAYS_RANGE.end()
+            ),
             Self::EmptyField { field } => {
                 write!(f, "{field} must not be empty or whitespace-only.")
             }
@@ -155,6 +167,15 @@ pub fn check_servings_counts(servings: &[PersonServingDto]) -> Result<(), Valida
         }
     }
     Ok(())
+}
+
+/// Check that `keeps_days` lies in [`KEEPS_DAYS_RANGE`].
+pub fn check_keeps_days(keeps_days: i32) -> Result<(), ValidationError> {
+    if KEEPS_DAYS_RANGE.contains(&keeps_days) {
+        Ok(())
+    } else {
+        Err(ValidationError::KeepsDaysOutOfRange(keeps_days))
+    }
 }
 
 /// Round `rating` to a whole star, rejecting a value that does not round
@@ -216,6 +237,7 @@ mod tests {
                 | ValidationError::StoredServingsCount { .. } => "servings_count",
                 ValidationError::InvalidDate(_) => "date",
                 ValidationError::TargetOutOfRange { field, .. } => field,
+                ValidationError::KeepsDaysOutOfRange(_) => "keeps_days",
                 ValidationError::EmptyField { field } => field,
                 ValidationError::EmptyIngredientName { field } => field,
             }
@@ -246,6 +268,7 @@ mod tests {
                 max: 10000,
                 value: 0,
             },
+            ValidationError::KeepsDaysOutOfRange(366),
             ValidationError::EmptyField { field: "name" },
             ValidationError::EmptyIngredientName {
                 field: "ingredients[2].name".into(),

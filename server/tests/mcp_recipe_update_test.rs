@@ -203,6 +203,9 @@ async fn seed_full_recipe(db: &DatabaseConnection) -> recipe::Model {
             tags: vec![],
             notes: Some("Double the chili powder".into()),
             icon: Some("🌮".into()),
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         },
     )
     .await

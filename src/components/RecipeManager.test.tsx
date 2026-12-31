@@ -259,6 +259,47 @@ describe('RecipeManager', () => {
     expect(postBody.ingredients[0].name).toBe('Flour')
   })
 
+  it('adding a recipe sends the make-ahead facts from the form', async () => {
+    const seed = makeRecipe({ id: 'r0', name: 'Pasta' })
+    mockJson('GET', '/api/recipes', [seed])
+    renderWithProviders(<RecipeManager />, { initialPath: '/recipes' })
+    await waitFor(() => expect(screen.getByText('Pasta')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /Add Recipe/i }))
+
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'Chili' } })
+    fireEvent.change(screen.getByPlaceholderText('Step-by-step instructions...'), {
+      target: { value: 'Simmer.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Add ingredient/i }))
+    fireEvent.change(screen.getByPlaceholderText('Ingredient name'), { target: { value: 'Beans' } })
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('Freezer'), { target: { value: 'yes' } })
+    fireEvent.change(screen.getByLabelText('Make-ahead notes'), {
+      target: { value: 'Reheats well.' },
+    })
+
+    const created = makeRecipe({ id: 'r-new', name: 'Chili' })
+    mockJson('POST', '/api/recipes', created, { status: 201 })
+    mockJson('GET', '/api/recipes', [created])
+    fireEvent.click(screen.getByRole('button', { name: 'Add Recipe' }))
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(([, init]) =>
+          (init as RequestInit | undefined)?.method === 'POST'
+        ),
+      ).toBe(true)
+    )
+    const postCall = vi.mocked(fetch).mock.calls.find(([, init]) =>
+      (init as RequestInit | undefined)?.method === 'POST'
+    )
+    expect(JSON.parse((postCall![1] as RequestInit).body as string)).toMatchObject({
+      keeps_days: 5,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheats well.',
+    })
+  })
+
   it('import-from-URL streams progress, completes, and invalidates the recipe list', async () => {
     mockJson('GET', '/api/recipes', [])
     const stream = mockStream<Recipe>('/recipes/import/url')
@@ -824,6 +865,7 @@ describe('RecipeForm', () => {
   function renderForm(
     ingredients: Ingredient[],
     extra: Partial<Parameters<typeof RecipeForm>[0]> = {},
+    submitNow = true,
   ) {
     const onSubmit = vi.fn()
     render(
@@ -844,9 +886,95 @@ describe('RecipeForm', () => {
         {...extra}
       />,
     )
-    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+    if (submitNow) {
+      fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+    }
     return onSubmit
   }
+
+  it('submits the make-ahead facts the user enters', () => {
+    const onSubmit = renderForm([row('basil')], {}, false)
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText('Freezer'), { target: { value: 'yes' } })
+    fireEvent.change(screen.getByLabelText('Make-ahead notes'), {
+      target: { value: 'Freeze without the cheese.' },
+    })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Freeze without the cheese.',
+    })
+  })
+
+  it('submits no make-ahead facts when the fields are left empty', () => {
+    const onSubmit = renderForm([row('basil')])
+
+    const sent = onSubmit.mock.calls[0][0]
+    expect(sent.keeps_days).toBeUndefined()
+    expect(sent.freezer_friendly).toBeUndefined()
+    expect(sent.make_ahead_notes ?? '').toBe('')
+  })
+
+  it('shows stored make-ahead facts and lets the user clear them', () => {
+    const onSubmit = renderForm([row('basil')], {
+      initialData: {
+        name: 'Pesto',
+        description: '',
+        servings: 4,
+        instructions: 'Blend',
+        ingredients: [row('basil')],
+        tags: [],
+        notes: '',
+        icon: '',
+        keeps_days: 3,
+        freezer_friendly: false,
+        make_ahead_notes: 'Best fresh.',
+      },
+    }, false)
+    expect(screen.getByLabelText('Keeps (days)')).toHaveValue(3)
+    expect(screen.getByLabelText('Freezer')).toHaveValue('no')
+    expect(screen.getByLabelText('Make-ahead notes')).toHaveValue('Best fresh.')
+
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Freezer'), { target: { value: '' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+    const sent = onSubmit.mock.calls[0][0]
+    expect(sent.keeps_days).toBeUndefined()
+    expect(sent.freezer_friendly).toBeUndefined()
+  })
+
+  it('saves 1e2 in keeps-days as 100', () => {
+    const onSubmit = renderForm([row('basil')], {}, false)
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '1e2' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+
+    expect(onSubmit.mock.calls[0][0].keeps_days).toBe(100)
+  })
+
+  it('does not save a fractional keeps-days value', () => {
+    const onSubmit = renderForm([row('basil')], {}, false)
+    const input = screen.getByLabelText('Keeps (days)')
+    fireEvent.change(input, { target: { value: '2.5' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+
+    expect(screen.getByText('Enter a whole number from 0 to 365.')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveValue(2.5)
+    expect(input).toHaveFocus()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('clears keeps-days when the input is emptied', () => {
+    const onSubmit = renderForm([row('basil')], {}, false)
+    const input = screen.getByLabelText('Keeps (days)')
+    fireEvent.change(input, { target: { value: '4' } })
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!)
+
+    expect(onSubmit.mock.calls[0][0].keeps_days).toBeUndefined()
+  })
 
   it('disables submit and Cancel and ignores a submit while saving', () => {
     const onSubmit = renderForm([row('garlic')], { saving: true })

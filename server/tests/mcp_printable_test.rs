@@ -76,6 +76,9 @@ async fn setup_seeded_db_with_token() -> (DatabaseConnection, String, String) {
             tags: vec!["dinner".into()],
             notes: None,
             icon: Some("🥟".into()),
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         },
     )
     .await
@@ -339,7 +342,7 @@ async fn get_meal_planner_printable_rejects_oversized_range() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let bytes = to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    let bytes = to_bytes(resp.into_body(), 128 * 1024).await.unwrap();
     let body = String::from_utf8_lossy(&bytes);
     assert!(
         body.to_lowercase().contains("printable")

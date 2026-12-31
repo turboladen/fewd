@@ -199,6 +199,9 @@ export interface Recipe {
   tags: string
   notes: string | null
   icon: string | null
+  keeps_days: number | null
+  freezer_friendly: boolean | null
+  make_ahead_notes: string | null
   is_favorite: boolean
   times_planned: number
   last_planned: string | null
@@ -237,6 +240,9 @@ export interface CreateRecipeDto {
   tags: string[]
   notes?: string
   icon?: string
+  keeps_days?: number
+  freezer_friendly?: boolean
+  make_ahead_notes?: string
 }
 
 /** A field set to `null` clears it; an absent field is left unchanged. */
@@ -254,6 +260,9 @@ export interface UpdateRecipeDto {
   tags?: string[]
   notes?: string | null
   icon?: string | null
+  keeps_days?: number | null
+  freezer_friendly?: boolean | null
+  make_ahead_notes?: string | null
   is_favorite?: boolean
   rating?: number | null
 }

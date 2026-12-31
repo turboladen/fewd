@@ -178,6 +178,9 @@ export function RecipeDetailPage() {
       total_time: clearableField(formData.total_time, loaded.total_time),
       notes: clearableField(formData.notes, loaded.notes),
       icon: clearableField(formData.icon, loaded.icon),
+      keeps_days: clearableField(formData.keeps_days, loaded.keeps_days),
+      freezer_friendly: clearableField(formData.freezer_friendly, loaded.freezer_friendly),
+      make_ahead_notes: clearableField(formData.make_ahead_notes?.trim(), loaded.make_ahead_notes),
     }
     updateMutation.mutate({ id: recipe.id, data: dto }, {
       onSuccess: () => {
@@ -212,6 +215,9 @@ export function RecipeDetailPage() {
       total_time: parsed.total_time ?? undefined,
       notes: recipe.notes || undefined,
       icon: recipe.icon || undefined,
+      keeps_days: recipe.keeps_days ?? undefined,
+      freezer_friendly: recipe.freezer_friendly ?? undefined,
+      make_ahead_notes: recipe.make_ahead_notes ?? undefined,
     }
     setScaleError(null)
     createMutation.mutate(dto, {
@@ -249,6 +255,9 @@ export function RecipeDetailPage() {
       total_time: formData.total_time,
       notes: formData.notes || undefined,
       icon: formData.icon || undefined,
+      keeps_days: formData.keeps_days,
+      freezer_friendly: formData.freezer_friendly,
+      make_ahead_notes: formData.make_ahead_notes?.trim() || undefined,
     }
     createMutation.mutate(dto, {
       onSuccess: (created) => {
@@ -299,6 +308,11 @@ export function RecipeDetailPage() {
         tags: adaptDraft!.draft.tags,
         notes: adaptDraft!.draft.notes || '',
         icon: adaptDraft!.draft.icon || '',
+        // The draft is dropped unless it belongs to this recipe, so `recipe`
+        // is its parent, whose make-ahead facts the draft starts from.
+        keeps_days: recipe.keeps_days ?? undefined,
+        freezer_friendly: recipe.freezer_friendly ?? undefined,
+        make_ahead_notes: recipe.make_ahead_notes ?? '',
       }
       : {
         name: recipe.name,
@@ -313,6 +327,9 @@ export function RecipeDetailPage() {
         tags: parsed.tags,
         notes: recipe.notes || '',
         icon: recipe.icon || '',
+        keeps_days: recipe.keeps_days ?? undefined,
+        freezer_friendly: recipe.freezer_friendly ?? undefined,
+        make_ahead_notes: recipe.make_ahead_notes ?? '',
       }
     return (
       <div className='p-6'>

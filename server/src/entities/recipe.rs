@@ -37,6 +37,12 @@ pub struct Model {
     pub tags: String,
     pub notes: Option<String>,
     pub icon: Option<String>,
+    /// Whole days the cooked dish keeps in the fridge, 0 to 365.
+    pub keeps_days: Option<i32>,
+    /// Whether the dish freezes well; `None` means unknown.
+    pub freezer_friendly: Option<bool>,
+    #[sea_orm(column_type = "Text")]
+    pub make_ahead_notes: Option<String>,
     pub is_favorite: bool,
     pub times_planned: i32,
     pub last_planned: Option<DateTimeUtc>,

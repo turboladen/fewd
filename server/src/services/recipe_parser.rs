@@ -62,6 +62,9 @@ impl RecipeParser {
             tags,
             notes,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         })
     }
 }

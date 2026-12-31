@@ -6,7 +6,7 @@
 //! actionable text through to the LLM.
 
 use crate::services::recipe_variant::VariantError;
-use crate::services::service_error::ValidationError;
+use crate::services::service_error::{ValidationError, KEEPS_DAYS_RANGE};
 
 /// Error returned when a `create_meal` input references a person name or
 /// recipe slug that doesn't exist. The tool handler routes this through
@@ -112,6 +112,9 @@ pub enum InputError {
     /// A `search_recipes` `excludes_for_persons` entry, numbered from 1, is
     /// blank.
     EmptyExcludedPerson(usize),
+    /// A `search_recipes` `min_keeps_days` is outside 0 to 365. Carries the
+    /// value as the caller sent it.
+    MinKeepsDaysOutOfRange(i32),
     /// An ingredient or ad-hoc item has a blank name. `location` numbers the
     /// entry from 1, such as `ingredient #2` or `serving #1 item #3`, and
     /// `field` is the blank field within it, such as `or_alternative.name`.
@@ -190,6 +193,12 @@ impl std::fmt::Display for InputError {
             Self::EmptyIngredientChangeName(number) => write!(
                 f,
                 "ingredient change #{number}: name must not be empty or whitespace-only. Give the whole name of the ingredient to replace or remove, as get_recipe shows it."
+            ),
+            Self::MinKeepsDaysOutOfRange(days) => write!(
+                f,
+                "min_keeps_days must be a whole number of days from {} to {} (got {days}).",
+                KEEPS_DAYS_RANGE.start(),
+                KEEPS_DAYS_RANGE.end()
             ),
             Self::EmptyServingPersonName(number) => write!(
                 f,

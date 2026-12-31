@@ -167,6 +167,15 @@ pub struct CreateRecipeDto {
     pub tags: Vec<String>,
     pub notes: Option<String>,
     pub icon: Option<String>,
+    /// Whole days the cooked dish keeps in the fridge, 0 to 365.
+    #[serde(default)]
+    pub keeps_days: Option<i32>,
+    /// Whether the dish freezes well.
+    #[serde(default)]
+    pub freezer_friendly: Option<bool>,
+    /// Free-text make-ahead advice. Blank text is stored as null.
+    #[serde(default)]
+    pub make_ahead_notes: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -225,6 +234,24 @@ pub struct UpdateRecipeDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub icon: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub keeps_days: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub freezer_friendly: Option<Option<bool>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub make_ahead_notes: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_favorite: Option<bool>,
     #[serde(

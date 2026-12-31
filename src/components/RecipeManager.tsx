@@ -129,6 +129,9 @@ export interface RecipeFormData {
   tags: string[]
   notes: string
   icon: string
+  keeps_days?: number
+  freezer_friendly?: boolean
+  make_ahead_notes?: string
 }
 
 const emptyForm: RecipeFormData = {
@@ -143,6 +146,15 @@ const emptyForm: RecipeFormData = {
 }
 
 // --- Recipe Form ---
+
+const KEEPS_DAYS_MESSAGE = 'Enter a whole number from 0 to 365.'
+
+/** Reads the keeps-days input: empty clears the value, and anything but a whole number from 0 to 365 is invalid. */
+function parseKeepsDays(text: string): number | undefined | 'invalid' {
+  if (text.trim() === '') return undefined
+  const days = Number(text)
+  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : 'invalid'
+}
 
 export function RecipeForm({
   initialData,
@@ -163,6 +175,11 @@ export function RecipeForm({
 }) {
   const [form, setForm] = useState<RecipeFormData>(initialData)
   const [validationError, setValidationError] = useState<string | null>(null)
+  // The text typed in the keeps-days input. It is kept apart from `form.keeps_days`
+  // so a value that is not a whole number stays on screen instead of being rewritten.
+  const [keepsDaysText, setKeepsDaysText] = useState(String(initialData.keeps_days ?? ''))
+  const keepsDaysInvalid = parseKeepsDays(keepsDaysText) === 'invalid'
+  const keepsDaysInput = useRef<HTMLInputElement>(null)
   const rescaleWarning = rescaleBaseline
       && form.servings !== rescaleBaseline.servings
       && !ingredientsEqual(dropEmptyIngredients(form.ingredients), rescaleBaseline.ingredients)
@@ -174,6 +191,10 @@ export function RecipeForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (saving) return
+    if (keepsDaysInvalid) {
+      keepsDaysInput.current?.focus()
+      return
+    }
     const unnamed = unnamedIngredientError(form.ingredients)
     if (unnamed) {
       setValidationError(unnamed)
@@ -358,6 +379,65 @@ export function RecipeForm({
           rows={2}
         />
       </div>
+
+      <fieldset className='space-y-2'>
+        <legend className='block text-sm font-medium text-stone-700 mb-1'>
+          Make ahead <span className='text-stone-400 font-normal'>(optional)</span>
+        </legend>
+        <div className='flex flex-wrap gap-3 items-center'>
+          <label htmlFor='recipe-keeps-days' className='text-sm text-stone-600'>
+            Keeps (days)
+          </label>
+          <input
+            id='recipe-keeps-days'
+            ref={keepsDaysInput}
+            type='number'
+            min={0}
+            max={365}
+            step={1}
+            value={keepsDaysText}
+            onChange={(e) => {
+              const text = e.target.value
+              const days = parseKeepsDays(text)
+              setKeepsDaysText(text)
+              if (days !== 'invalid') setForm({ ...form, keeps_days: days })
+            }}
+            aria-invalid={keepsDaysInvalid || undefined}
+            aria-describedby={keepsDaysInvalid ? 'recipe-keeps-days-error' : undefined}
+            className='input-sm w-20'
+          />
+          {keepsDaysInvalid && (
+            <span id='recipe-keeps-days-error' role='alert' className='text-sm text-red-700'>
+              {KEEPS_DAYS_MESSAGE}
+            </span>
+          )}
+          <label htmlFor='recipe-freezer' className='text-sm text-stone-600'>Freezer</label>
+          <select
+            id='recipe-freezer'
+            value={form.freezer_friendly === undefined ? '' : form.freezer_friendly ? 'yes' : 'no'}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                freezer_friendly: e.target.value === '' ? undefined : e.target.value === 'yes',
+              })}
+            className='input-sm'
+          >
+            <option value=''>Not stated</option>
+            <option value='yes'>Freezes well</option>
+            <option value='no'>Does not freeze well</option>
+          </select>
+        </div>
+        <label htmlFor='recipe-make-ahead-notes' className='block text-sm text-stone-600'>
+          Make-ahead notes
+        </label>
+        <textarea
+          id='recipe-make-ahead-notes'
+          value={form.make_ahead_notes ?? ''}
+          onChange={(e) => setForm({ ...form, make_ahead_notes: e.target.value })}
+          className='input w-full'
+          rows={2}
+        />
+      </fieldset>
 
       {validationError && (
         <div role='alert' className='panel-error text-red-700 text-sm'>
@@ -928,6 +1008,7 @@ export function RecipeDetail({
   const [enhanceResult, setEnhanceResult] = useState<EnhanceResult | null>(null)
   const enhanceMutation = useEnhanceInstructions()
   const nothingToAdd = enhanceResult?.injection_count === 0
+  const makeAhead = makeAheadSummary(parsed)
 
   const handleToggleEnhanced = () => {
     if (enhancedMode) {
@@ -1162,6 +1243,13 @@ export function RecipeDetail({
         </div>
       )}
 
+      {(makeAhead || parsed.make_ahead_notes) && (
+        <div className='mb-4 text-sm text-stone-600'>
+          {makeAhead && <p>{makeAhead}</p>}
+          {parsed.make_ahead_notes && <p className='mt-1'>{parsed.make_ahead_notes}</p>}
+        </div>
+      )}
+
       {/* Tags */}
       {parsed.tags.length > 0 && (
         <div className='flex flex-wrap gap-1 mt-4 pt-4 border-t border-stone-100'>
@@ -1185,6 +1273,24 @@ export function RecipeDetail({
       )}
     </div>
   )
+}
+
+// "Keeps 4 days · freezes well", or null when the recipe records neither fact.
+function makeAheadSummary(
+  recipe: { keeps_days: number | null; freezer_friendly: boolean | null },
+): string | null {
+  const parts: string[] = []
+  if (recipe.keeps_days !== null) {
+    parts.push(
+      recipe.keeps_days === 0
+        ? 'Best the day it is made'
+        : `Keeps ${recipe.keeps_days} ${recipe.keeps_days === 1 ? 'day' : 'days'}`,
+    )
+  }
+  if (recipe.freezer_friendly !== null) {
+    parts.push(recipe.freezer_friendly ? 'freezes well' : 'does not freeze well')
+  }
+  return parts.length > 0 ? parts.join(' · ') : null
 }
 
 // --- Main Component ---
@@ -1256,6 +1362,9 @@ export function RecipeManager() {
       total_time: formData.total_time,
       notes: formData.notes || undefined,
       icon: formData.icon || undefined,
+      keeps_days: formData.keeps_days,
+      freezer_friendly: formData.freezer_friendly,
+      make_ahead_notes: formData.make_ahead_notes?.trim() || undefined,
     }
     createMutation.mutate(dto, {
       onSuccess: (recipe) => {

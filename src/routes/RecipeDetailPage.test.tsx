@@ -11,6 +11,10 @@ import { RecipeDetailPage } from './RecipeDetailPage'
 
 // The real panel streams an adaptation from the AI endpoint. This stand-in
 // hands the page a finished draft, so a test can reach adapt-edit mode.
+// A test that saves an adapted draft needs one ingredient, which the form
+// requires. Tests that only open the draft leave this empty.
+const adaptDraftIngredients = vi.hoisted(() => ({ current: [] as unknown[] }))
+
 vi.mock('../components/AdaptRecipePanel', () => ({
   AdaptRecipePanel: ({ onEdit, onSavingChange }: {
     onEdit: (draft: unknown) => void
@@ -29,7 +33,7 @@ vi.mock('../components/AdaptRecipePanel', () => ({
             parent_recipe_id: 'r2',
             servings: 2,
             instructions: 'Stir.',
-            ingredients: [],
+            ingredients: adaptDraftIngredients.current,
             tags: [],
           })}
       >
@@ -94,7 +98,10 @@ function renderWithHistory() {
 }
 
 beforeEach(() => installFetchMock())
-afterEach(() => resetFetchMock())
+afterEach(() => {
+  resetFetchMock()
+  adaptDraftIngredients.current = []
+})
 
 describe('RecipeDetailPage', () => {
   it('renders the recipe name, ingredients, and instructions from the id-based URL', async () => {
@@ -845,5 +852,145 @@ describe('RecipeDetailPage', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'Pasta (5 servings)' })).toBeInTheDocument()
     )
+  })
+
+  it('copies the make-ahead facts onto a recipe saved from a scale preview', async () => {
+    mockJson(
+      'GET',
+      '/api/recipes/r1',
+      makeRecipe({ keeps_days: 4, freezer_friendly: true, make_ahead_notes: 'Reheat covered.' }),
+    )
+    mockJson('POST', '/api/recipes/r1/scale', {
+      ingredients: [{ name: 'Tomato', amount: { type: 'single', value: 5 }, unit: 'cups' }],
+      flagged: [],
+    })
+    const scaled = makeRecipe({ id: 'r2', slug: 'pasta-5', name: 'Pasta (5 servings)' })
+    mockJson('POST', '/api/recipes', scaled)
+    mockJson('GET', '/api/recipes/pasta-5', scaled)
+
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: 'Scale' }))
+    fireEvent.change(screen.getByDisplayValue('4'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as New Recipe' }))
+
+    const isCreate = ([url, init]: Parameters<typeof fetch>) =>
+      url === '/api/recipes' && (init as RequestInit | undefined)?.method === 'POST'
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(isCreate)).toHaveLength(1))
+    const [, init] = vi.mocked(fetch).mock.calls.find(isCreate)!
+    expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat covered.',
+    })
+  })
+
+  it('copies the make-ahead facts onto a recipe saved from an adapted draft', async () => {
+    mockJson(
+      'GET',
+      '/api/recipes/r1',
+      makeRecipe({ keeps_days: 4, freezer_friendly: true, make_ahead_notes: 'Reheat covered.' }),
+    )
+    adaptDraftIngredients.current = [
+      { name: 'Broth', amount: { type: 'single', value: 2 }, unit: 'cups' },
+    ]
+    const adapted = makeRecipe({ id: 'r2', slug: 'soup-for-steve', name: 'Soup for Steve' })
+    mockJson('POST', '/api/recipes', adapted)
+    mockJson('GET', '/api/recipes/soup-for-steve', adapted)
+
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: /Adapt/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use adapted draft' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Adapted Recipe' }))
+
+    const isCreate = ([url, init]: Parameters<typeof fetch>) =>
+      url === '/api/recipes' && (init as RequestInit | undefined)?.method === 'POST'
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(isCreate)).toHaveLength(1))
+    const [, init] = vi.mocked(fetch).mock.calls.find(isCreate)!
+    expect(JSON.parse((init as RequestInit).body as string)).toMatchObject({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat covered.',
+    })
+  })
+  it('shows how long the dish keeps, whether it freezes, and the notes', async () => {
+    mockJson(
+      'GET',
+      '/api/recipes/r1',
+      makeRecipe({ keeps_days: 4, freezer_friendly: true, make_ahead_notes: 'Reheat covered.' }),
+    )
+    renderDetail()
+    expect(await screen.findByText('Keeps 4 days · freezes well')).toBeInTheDocument()
+    expect(screen.getByText('Reheat covered.')).toBeInTheDocument()
+  })
+
+  it('shows the make-ahead notes on a recipe that records only notes', async () => {
+    mockJson('GET', '/api/recipes/r1', makeRecipe({ make_ahead_notes: 'Prep the sauce early.' }))
+    renderDetail()
+    expect(await screen.findByText('Prep the sauce early.')).toBeInTheDocument()
+    expect(screen.queryByText(/Keeps /)).not.toBeInTheDocument()
+  })
+
+  it('shows nothing about make-ahead when the recipe records none', async () => {
+    mockJson('GET', '/api/recipes/r1', makeRecipe())
+    renderDetail()
+    await screen.findByRole('heading', { name: 'Pasta' })
+    expect(screen.queryByText(/Keeps /)).not.toBeInTheDocument()
+    expect(screen.queryByText(/freezes well/)).not.toBeInTheDocument()
+  })
+
+  it('saves edited make-ahead facts', async () => {
+    const pasta = makeRecipe()
+    mockJson('GET', '/api/recipes/r1', pasta)
+    mockJson('PUT', '/api/recipes/r1', pasta)
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }))
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '4' } })
+    fireEvent.change(screen.getByLabelText('Freezer'), { target: { value: 'yes' } })
+    fireEvent.change(screen.getByLabelText('Make-ahead notes'), {
+      target: { value: 'Reheat covered.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(await sentPutBody()).toMatchObject({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat covered.',
+    })
+  })
+
+  it('clears stored make-ahead facts with null when the user empties them', async () => {
+    const stored = makeRecipe({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat covered.',
+    })
+    mockJson('GET', '/api/recipes/r1', stored)
+    mockJson('PUT', '/api/recipes/r1', stored)
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }))
+    fireEvent.change(screen.getByLabelText('Keeps (days)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Freezer'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Make-ahead notes'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(await sentPutBody()).toMatchObject({
+      keeps_days: null,
+      freezer_friendly: null,
+      make_ahead_notes: null,
+    })
+  })
+
+  it('leaves unedited make-ahead facts out of the update', async () => {
+    mockJson('GET', '/api/recipes/r1', makeRecipe())
+    mockJson('PUT', '/api/recipes/r1', makeRecipe())
+    renderDetail()
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    const body = await sentPutBody()
+    expect(body).not.toHaveProperty('keeps_days')
+    expect(body).not.toHaveProperty('freezer_friendly')
+    expect(body).not.toHaveProperty('make_ahead_notes')
   })
 })
