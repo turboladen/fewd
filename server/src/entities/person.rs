@@ -18,6 +18,10 @@ pub struct Model {
     pub drink_preferences: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub drink_dislikes: Option<String>,
+    pub calorie_target: Option<i32>,
+    pub protein_target_grams: Option<i32>,
+    pub carbs_target_grams: Option<i32>,
+    pub fat_target_grams: Option<i32>,
     pub is_active: bool,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

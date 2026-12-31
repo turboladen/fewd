@@ -41,6 +41,7 @@ async fn setup_seeded_db_with_token() -> (DatabaseConnection, String, String) {
             notes: None,
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         },
     )
     .await

@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::entities::person;
 use crate::services::meal_service::MealService;
 use crate::services::normalize::person_name_key;
+use crate::services::nutrition_summary_service::NutritionSummaryService;
 use crate::services::person_service::PersonService;
 use crate::services::printable_service::{self, PersonNameMap};
 use crate::services::recipe_import_service::{ImportError, RecipeImportService};
@@ -32,14 +33,14 @@ use super::lookups::{normalize_slug, MealLookups};
 use super::schemas::errors::{variant_error_message, InputError, ResolveError};
 use super::schemas::{
     adapt_recipe_input_to_spec, create_meal_input_to_dto, create_recipe_input_to_dto,
-    diet_tags_payload, favorite_recipe_input_to_dto, meal_to_brief, person_to_prefs,
-    rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full, render_diet_tags_markdown,
-    render_family_overview, shopping_item_from_dto, update_meal_input_to_dto,
-    update_person_input_to_dto, update_recipe_input_to_dto, AdaptRecipeInput, CreateMealError,
-    CreateMealInput, CreateRecipeInput, DateRangeParams, DeleteMealInput, EmptyParams,
-    FavoriteRecipeInput, GetRecipeParams, PrintableInput, RateRecipeInput, ReadRecipePageInput,
-    RecipePageOut, SearchRecipesParams, UnrateRecipeInput, UpdateMealInput, UpdatePersonInput,
-    UpdateRecipeInput,
+    day_nutrition_to_out, diet_tags_payload, favorite_recipe_input_to_dto, meal_to_brief,
+    person_to_prefs, rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full,
+    render_diet_tags_markdown, render_family_overview, shopping_item_from_dto, unreadable_meal_out,
+    update_meal_input_to_dto, update_person_input_to_dto, update_recipe_input_to_dto,
+    AdaptRecipeInput, CreateMealError, CreateMealInput, CreateRecipeInput, DateRangeParams,
+    DeleteMealInput, EmptyParams, FavoriteRecipeInput, GetRecipeParams, NutritionSummaryOut,
+    NutritionSummaryParams, PrintableInput, RateRecipeInput, ReadRecipePageInput, RecipePageOut,
+    SearchRecipesParams, UnrateRecipeInput, UpdateMealInput, UpdatePersonInput, UpdateRecipeInput,
 };
 use super::AuthenticatedPerson;
 
@@ -323,7 +324,7 @@ impl FewdMcp {
 
     #[tool(
         name = "update_person",
-        description = "Record what you've learned about a family member's preferences this session so future conversations inherit it — call AFTER `list_people` or `get_family_overview` to grab the canonical `name`. Updates any subset of `notes`, `dislikes`, `favorites`, `drink_preferences`, `drink_dislikes`; omitted (or null) fields are left unchanged. For the list fields, passing an explicit empty array (`[]`) REPLACES the existing list with empty — that's the only path to clearing one via this tool. `notes` (a free-form string) cannot be cleared through this tool: empty or whitespace-only input is normalized to 'no change'. The web UI can clear it. Identification is case-insensitive on `name`. Authorization: any authenticated family member may update any other member (single-household trust model). Changes are visible to subsequent `list_people` / `get_family_overview` calls immediately. Example: {\"name\":\"Steve\",\"favorites\":[\"tacos\"],\"dislikes\":[]}",
+        description = "Record what you've learned about a family member's preferences this session so future conversations inherit it — call AFTER `list_people` or `get_family_overview` to grab the canonical `name`. Updates any subset of `notes`, `dislikes`, `favorites`, `drink_preferences`, `drink_dislikes`, and the daily targets `calorie_target`, `protein_target_grams`, `carbs_target_grams`, `fat_target_grams`; omitted (or null) fields are left unchanged. Send 0 for a target to clear it. For the list fields, passing an explicit empty array (`[]`) REPLACES the existing list with empty — that's the only path to clearing one via this tool. `notes` (a free-form string) cannot be cleared through this tool: empty or whitespace-only input is normalized to 'no change'. The web UI can clear it. Identification is case-insensitive on `name`. Authorization: any authenticated family member may update any other member (single-household trust model). Changes are visible to subsequent `list_people` / `get_family_overview` calls immediately. Example: {\"name\":\"Steve\",\"favorites\":[\"tacos\"],\"dislikes\":[]}",
         input_schema = rmcp::handler::server::common::schema_for_type::<UpdatePersonInput>()
     )]
     async fn update_person(
@@ -360,9 +361,10 @@ impl FewdMcp {
             }
         };
         let dto = update_person_input_to_dto(input);
-        let updated = PersonService::update(&self.db, person.id, dto)
-            .await
-            .map_err(db_error)?;
+        let updated = match PersonService::update(&self.db, person.id, dto).await {
+            Ok(person) => person,
+            Err(e) => return service_error(e),
+        };
         let out = person_to_prefs(&updated).map_err(internal_error)?;
         tool_json_result(&out)
     }
@@ -868,6 +870,83 @@ impl FewdMcp {
             .map_err(db_error)?;
         tool_json_result(&serde_json::json!({ "deleted": brief }))
     }
+    #[tool(
+        name = "get_nutrition_summary",
+        description = "Check a plan against each person's daily targets — call AFTER `create_meal` or `update_meal`, over the dates just planned. Returns an object with \"days\" and \"unreadable_meals\". \"days\" has one row per person and day with servings, adding up the planned calories, protein, carbs and fat (recipe nutrition per serving times each serving's `servings_count`), the person's targets, and what remains of each target (negative means over). Each row also lists the servings that could not be fully counted, such as recipes without nutrition and ad-hoc items, so a total that looks low can be explained. \"unreadable_meals\" names meals whose stored servings could not be read: their servings are in nobody's totals, so treat the days they fall on as incomplete (it is an empty array when every meal could be read). Days with no servings produce no row. Targets are set with `update_person`; names come from `list_people`. Example: {\"start_date\":\"2026-05-25\",\"end_date\":\"2026-05-31\",\"person_names\":[\"Steve\"]}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<NutritionSummaryParams>()
+    )]
+    async fn get_nutrition_summary(
+        &self,
+        input: LenientParameters<NutritionSummaryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("get_nutrition_summary") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let (start, end) = match input.validate() {
+            Ok(range) => range,
+            Err(e) => return Ok(tool_user_error(e.to_string())),
+        };
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        // An empty list selects nobody, so it is read as "everyone".
+        let person_ids = match input.person_names.as_deref().filter(|n| !n.is_empty()) {
+            None => None,
+            Some(names) => {
+                let mut ids = Vec::with_capacity(names.len());
+                for name in names {
+                    if name.trim().is_empty() {
+                        return Ok(tool_user_error(
+                            InputError::EmptyField("person_names").to_string(),
+                        ));
+                    }
+                    match lookups.person_id_for_name(name) {
+                        Some(id) => ids.push(id.to_string()),
+                        None => {
+                            return Ok(tool_user_error(
+                                ResolveError::UnknownPerson(name.clone()).to_string(),
+                            ))
+                        }
+                    }
+                }
+                Some(ids)
+            }
+        };
+        let summary =
+            match NutritionSummaryService::summarize(&self.db, start, end, person_ids.as_deref())
+                .await
+            {
+                Ok(summary) => summary,
+                Err(e) => return service_error(e),
+            };
+        let people: HashMap<String, person::Model> = PersonService::get_all(&self.db)
+            .await
+            .map_err(db_error)?
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect();
+        let mut out: Vec<_> = summary
+            .days
+            .iter()
+            .filter_map(|day| {
+                let person = people.get(&day.person_id)?;
+                day_nutrition_to_out(day, person, &lookups)
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            a.date
+                .cmp(&b.date)
+                .then_with(|| person_name_key(&a.person_name).cmp(&person_name_key(&b.person_name)))
+        });
+        let unreadable_meals: Vec<_> = summary
+            .unreadable_meals
+            .iter()
+            .map(unreadable_meal_out)
+            .collect();
+        tool_json_result(&NutritionSummaryOut {
+            days: out,
+            unreadable_meals,
+        })
+    }
 }
 
 #[tool_handler]
@@ -901,6 +980,9 @@ impl ServerHandler for FewdMcp {
                  members by name to recipes by slug (or ad-hoc items); \
                  `update_meal` revises a scheduled meal by the `id` `list_meals` \
                  returns, and `delete_meal` removes one that was cancelled. \
+                 To check the plan against each person's daily targets, \
+                 `get_nutrition_summary` totals the planned calories and macros per \
+                 person and day, after any `create_meal` or `update_meal`. \
                  (5) SHOP — `get_shopping_list` over the date range produces the \
                  consolidated grocery list. \
                  (6) PRINT — `get_meal_planner_printable` is the finishing step \
@@ -1240,6 +1322,10 @@ mod tests {
             notes: None,
             drink_preferences: None,
             drink_dislikes: None,
+            calorie_target: None,
+            protein_target_grams: None,
+            carbs_target_grams: None,
+            fat_target_grams: None,
             is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -2610,6 +2696,7 @@ mod tests {
                 notes: Some("original note".into()),
                 drink_preferences: Some(vec!["whiskey".into()]),
                 drink_dislikes: Some(vec!["gin".into()]),
+                ..Default::default()
             },
         )
         .await
@@ -2629,6 +2716,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await
             .expect("update_person returns Ok");
@@ -2671,6 +2759,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: Some(vec!["mezcal".into(), "amaro".into()]),
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await
             .expect("update_person returns Ok");
@@ -2705,6 +2794,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await;
         assert_tool_user_error(result, &["Phantom", "list_people"]);
@@ -2728,6 +2818,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await
             .expect("update_person returns Ok");
@@ -2764,6 +2855,7 @@ mod tests {
                     favorites: None,
                     drink_preferences: None,
                     drink_dislikes: None,
+                    ..Default::default()
                 }))
                 .await;
             // Asserts the actionable input-error path, not the
@@ -2794,6 +2886,7 @@ mod tests {
                     favorites: None,
                     drink_preferences: None,
                     drink_dislikes: None,
+                    ..Default::default()
                 }))
                 .await
                 .expect("update_person returns Ok");
@@ -2837,6 +2930,7 @@ mod tests {
                 is_active: Some(false),
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             },
         )
         .await
@@ -2850,11 +2944,369 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await;
         // From the LLM's perspective an inactive person looks identical
         // to a non-existent one — same actionable error, same recovery.
         assert_tool_user_error(result, &["Alice", "list_people"]);
+    }
+
+    fn targets_input(
+        calories: Option<i32>,
+        protein: Option<i32>,
+        carbs: Option<i32>,
+        fat: Option<i32>,
+    ) -> UpdatePersonInput {
+        UpdatePersonInput {
+            name: "Alice".into(),
+            calorie_target: calories,
+            protein_target_grams: protein,
+            carbs_target_grams: carbs,
+            fat_target_grams: fat,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn update_person_sets_targets_and_returns_them() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+
+        let result = mcp
+            .update_person(LenientParameters::for_test(targets_input(
+                Some(2200),
+                Some(140),
+                Some(250),
+                Some(70),
+            )))
+            .await
+            .expect("update_person returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let body = tool_result_json(&result);
+        assert_eq!(body["targets"]["calories"], 2200);
+        assert_eq!(body["targets"]["protein_grams"], 140);
+        assert_eq!(body["targets"]["carbs_grams"], 250);
+        assert_eq!(body["targets"]["fat_grams"], 70);
+
+        let reloaded = PersonService::find_active_by_name(&mcp.db, "Alice")
+            .await
+            .expect("lookup succeeds")
+            .expect("Alice still exists");
+        assert_eq!(reloaded.calorie_target, Some(2200));
+        assert_eq!(reloaded.protein_target_grams, Some(140));
+        assert_eq!(reloaded.carbs_target_grams, Some(250));
+        assert_eq!(reloaded.fat_target_grams, Some(70));
+    }
+
+    #[tokio::test]
+    async fn update_person_zero_clears_a_target() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        mcp.update_person(LenientParameters::for_test(targets_input(
+            Some(2200),
+            Some(140),
+            None,
+            None,
+        )))
+        .await
+        .expect("seed targets");
+
+        // Zero clears protein; the omitted calorie target stays as it was.
+        let result = mcp
+            .update_person(LenientParameters::for_test(targets_input(
+                None,
+                Some(0),
+                None,
+                None,
+            )))
+            .await
+            .expect("update_person returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let body = tool_result_json(&result);
+        assert_eq!(body["targets"]["calories"], 2200);
+        assert!(body["targets"]["protein_grams"].is_null());
+
+        let reloaded = PersonService::find_active_by_name(&mcp.db, "Alice")
+            .await
+            .expect("lookup succeeds")
+            .expect("Alice still exists");
+        assert_eq!(reloaded.calorie_target, Some(2200));
+        assert_eq!(reloaded.protein_target_grams, None);
+
+        // Clearing the last set target drops the whole `targets` object.
+        let result = mcp
+            .update_person(LenientParameters::for_test(targets_input(
+                Some(0),
+                None,
+                None,
+                None,
+            )))
+            .await
+            .expect("update_person returns Ok");
+        assert!(tool_result_json(&result)["targets"].is_null());
+    }
+
+    #[tokio::test]
+    async fn update_person_out_of_range_target_returns_tool_level_error() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+
+        let result = mcp
+            .update_person(LenientParameters::for_test(targets_input(
+                Some(10001),
+                None,
+                None,
+                None,
+            )))
+            .await;
+        assert_tool_user_error(result, &["calorie_target", "10001"]);
+
+        let reloaded = PersonService::find_active_by_name(&mcp.db, "Alice")
+            .await
+            .expect("lookup succeeds")
+            .expect("Alice still exists");
+        assert_eq!(reloaded.calorie_target, None);
+    }
+
+    #[tokio::test]
+    async fn recipe_brief_carries_calories_and_protein() {
+        let mcp = setup_test_mcp().await;
+        let with = seed_recipe_with_content(&mcp, "Lasagna").await;
+        let without = seed_recipe(&mcp, "Toast").await;
+
+        let brief = recipe_to_brief(&with).expect("brief");
+        assert_eq!(brief.calories, Some(400));
+        assert_eq!(brief.protein_grams, Some(30));
+
+        let brief = recipe_to_brief(&without).expect("brief");
+        assert_eq!(brief.calories, None);
+        assert_eq!(brief.protein_grams, None);
+    }
+
+    async fn nutrition_summary_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        let obj = args.as_object().expect("object args").clone();
+        mcp.get_nutrition_summary(LenientParameters::<NutritionSummaryParams>::extract(Some(
+            obj,
+        )))
+        .await
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_reports_remaining_against_targets() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        seed_person(&mcp, "Bob").await;
+        let recipe = seed_recipe_with_content(&mcp, "Lasagna").await;
+        seed_meal(&mcp, "Alice", &recipe.slug).await;
+        let set = mcp
+            .update_person(LenientParameters::for_test(targets_input(
+                Some(2000),
+                None,
+                Some(250),
+                None,
+            )))
+            .await
+            .expect("update_person returns Ok");
+        assert_ne!(set.is_error, Some(true), "{set:?}");
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-03-01", "end_date": "2026-03-07"}),
+        )
+        .await
+        .expect("get_nutrition_summary returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let output = tool_result_json(&result);
+        let rows = output["days"].as_array().expect("array of rows");
+        assert_eq!(rows.len(), 1, "Bob has no servings: {rows:?}");
+        let row = &rows[0];
+        assert_eq!(row["person_name"], "Alice");
+        assert_eq!(row["date"], "2026-03-02");
+        assert_eq!(row["totals"]["calories"], 400);
+        assert_eq!(row["totals"]["protein_grams"], 30);
+        assert_eq!(row["totals"]["carbs_grams"], 20);
+        assert_eq!(row["targets"]["calories"], 2000);
+        assert!(row["targets"]["protein_grams"].is_null());
+        assert_eq!(row["remaining"]["calories"], 1600);
+        assert_eq!(row["remaining"]["carbs_grams"], 230);
+        let remaining = row["remaining"].as_object().expect("remaining object");
+        assert!(
+            !remaining.contains_key("protein_grams") && !remaining.contains_key("fat_grams"),
+            "only macros with a target have a remainder: {remaining:?}"
+        );
+        assert_eq!(row["uncounted"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_rounds_scaled_totals_to_whole_numbers() {
+        use crate::dto::{CreateMealDto, MealType, PersonServingDto};
+
+        let mcp = setup_test_mcp().await;
+        let alice = seed_person(&mcp, "Alice").await;
+        let recipe = seed_recipe_with_content(&mcp, "Lasagna").await;
+        MealService::create(
+            &mcp.db,
+            CreateMealDto {
+                date: "2026-03-02".into(),
+                meal_type: MealType::Dinner,
+                order_index: 2,
+                servings: vec![PersonServingDto::Recipe {
+                    person_id: alice.id,
+                    recipe_id: recipe.id,
+                    servings_count: 0.3345,
+                    notes: None,
+                }],
+            },
+        )
+        .await
+        .expect("seed meal");
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-03-02", "end_date": "2026-03-02"}),
+        )
+        .await
+        .expect("get_nutrition_summary returns Ok");
+
+        // 400 kcal x 0.3345 = 133.8 and 30 g x 0.3345 = 10.035.
+        let rows = &tool_result_json(&result)["days"];
+        assert_eq!(rows[0]["totals"]["calories"], 134);
+        assert_eq!(rows[0]["totals"]["protein_grams"], 10);
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_names_uncounted_recipe_by_slug() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let bare = seed_recipe(&mcp, "Toast").await;
+        let meal = seed_meal(&mcp, "Alice", &bare.slug).await;
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({
+                "start_date": "2026-03-02",
+                "end_date": "2026-03-02",
+                "person_names": ["alice"]
+            }),
+        )
+        .await
+        .expect("get_nutrition_summary returns Ok");
+
+        let rows = &tool_result_json(&result)["days"];
+        let uncounted = &rows[0]["uncounted"][0];
+        assert_eq!(uncounted["meal_id"], meal.id.as_str());
+        assert_eq!(uncounted["meal_type"], "Dinner");
+        assert_eq!(uncounted["recipe_slug"], bare.slug.as_str());
+        assert!(
+            uncounted["reason"]
+                .as_str()
+                .expect("reason text")
+                .contains("no nutrition"),
+            "{uncounted:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_names_unreadable_meals() {
+        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let recipe = seed_recipe_with_content(&mcp, "Lasagna").await;
+        let broken = seed_meal(&mcp, "Alice", &recipe.slug).await;
+        let mut active = broken.clone().into_active_model();
+        active.servings = Set("not json".to_string());
+        active.update(&*mcp.db).await.expect("store malformed row");
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-03-02", "end_date": "2026-03-02"}),
+        )
+        .await
+        .expect("get_nutrition_summary returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let output = tool_result_json(&result);
+        assert_eq!(output["days"], serde_json::json!([]));
+        assert_eq!(
+            output["unreadable_meals"],
+            serde_json::json!([{
+                "meal_id": broken.id,
+                "date": "2026-03-02",
+                "meal_type": "Dinner"
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_always_includes_unreadable_meals() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let recipe = seed_recipe_with_content(&mcp, "Lasagna").await;
+        seed_meal(&mcp, "Alice", &recipe.slug).await;
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-03-02", "end_date": "2026-03-02"}),
+        )
+        .await
+        .expect("get_nutrition_summary returns Ok");
+
+        let output = tool_result_json(&result);
+        assert_eq!(output["unreadable_meals"], serde_json::json!([]));
+        assert_eq!(output["days"].as_array().expect("days array").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_unknown_person_points_at_list_people() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({
+                "start_date": "2026-03-01",
+                "end_date": "2026-03-07",
+                "person_names": ["Zed"]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["Zed", "list_people"]);
+    }
+
+    #[tokio::test]
+    async fn get_nutrition_summary_invalid_date_returns_tool_level_error() {
+        let mcp = setup_test_mcp().await;
+        let result = nutrition_summary_with(
+            &mcp,
+            serde_json::json!({"start_date": "garbage", "end_date": "2026-03-07"}),
+        )
+        .await;
+        assert_tool_user_error(result, &["start_date", "YYYY-MM-DD", "garbage"]);
+    }
+
+    #[tokio::test]
+    async fn recipe_brief_with_malformed_nutrition_has_no_calories() {
+        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+
+        let mcp = setup_test_mcp().await;
+        let recipe = seed_recipe_with_content(&mcp, "Lasagna").await;
+        let mut active = recipe.into_active_model();
+        active.nutrition_per_serving = Set(Some("{not json".to_string()));
+        let broken = active.update(&*mcp.db).await.expect("store malformed row");
+
+        let brief =
+            recipe_to_brief(&broken).expect("a bad nutrition column does not fail the brief");
+        assert_eq!(brief.calories, None);
+        assert_eq!(brief.protein_grams, None);
+        assert_eq!(brief.slug, broken.slug);
     }
 
     #[tokio::test]
@@ -2873,6 +3325,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             }))
             .await
             .expect("update_person returns Ok");
@@ -4512,6 +4965,9 @@ mod tests {
             .expect("delete_meal embedded example must deserialize into DeleteMealInput");
         serde_json::from_str::<UpdateMealInput>(&example("update_meal"))
             .expect("update_meal embedded example must deserialize into UpdateMealInput");
+        serde_json::from_str::<NutritionSummaryParams>(&example("get_nutrition_summary")).expect(
+            "get_nutrition_summary embedded example must deserialize into NutritionSummaryParams",
+        );
         serde_json::from_str::<SearchRecipesParams>(&example("search_recipes"))
             .expect("search_recipes embedded example must deserialize into SearchRecipesParams");
         serde_json::from_str::<CreateRecipeInput>(&example("create_recipe"))

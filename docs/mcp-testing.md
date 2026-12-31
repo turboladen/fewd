@@ -797,6 +797,30 @@ Expect: `{ "deleted": { ... } }` holding the meal as it was, with recipes and pe
 
 **Error path — unknown id:** `{ "id": "no-such-meal" }` returns a tool-level error naming the id and pointing at `list_meals`. Deleting the same meal twice produces this error the second time.
 
+### `get_nutrition_summary`
+
+Read-only. Adds up the planned nutrition per person and day. Set targets first with `update_person` (for example `{ "name": "<person>", "calorie_target": 2000 }`), and schedule a meal whose recipe has nutrition.
+
+**Happy path:**
+
+```json
+{
+  "start_date": "2026-05-25",
+  "end_date": "2026-05-31",
+  "person_names": ["<person>"]
+}
+```
+
+Expect: an object `{ "days": [...], "unreadable_meals": [...] }`. `days` holds one row per person and day that has servings, with `totals` in whole numbers, `targets`, `remaining` (only for macros that have a target; negative means over) and `uncounted`. A serving of 0.5 of a 400 kcal recipe adds 200. Omit `person_names` to include everyone. `unreadable_meals` is always present and is an empty array when every meal could be read.
+
+**Unreadable meals:** a meal whose stored servings cannot be parsed appears in `unreadable_meals` with `meal_id`, `date` and `meal_type`. These meals could not be read, so their servings are in nobody's totals and the days they fall on are incomplete.
+
+**Uncounted servings:** a recipe without nutrition, a recipe that states only some macros, a deleted recipe, an ad-hoc serving and a recipe serving whose stored `servings_count` is zero, negative or not finite (the reason says to re-save the meal with `update_meal`) each appear in `uncounted` with `meal_id`, `meal_type`, `recipe_slug` and a one-sentence `reason`.
+
+**Error path — unknown person:** `{ "start_date": "2026-05-25", "end_date": "2026-05-31", "person_names": ["Nobody"] }` returns a tool-level error pointing at `list_people`.
+
+**Error path — bad dates:** the same messages as `list_meals`.
+
 ## When to upgrade a scenario to an automated test
 
 Add an automated test (don't just keep it here) when:

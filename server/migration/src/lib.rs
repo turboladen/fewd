@@ -24,6 +24,7 @@ mod m20260607_000019_add_recipe_total_minutes;
 mod m20261026_000020_trim_names_and_drop_blank_ingredients;
 mod m20261026_000021_backfill_blank_recipe_instructions;
 mod m20261026_000022_resplit_units_from_ingredient_names;
+mod m20261230_000023_add_person_nutrition_targets;
 pub mod paren_notes;
 pub mod slug;
 pub mod total_minutes;
@@ -65,6 +66,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261026_000020_trim_names_and_drop_blank_ingredients::Migration),
             Box::new(m20261026_000021_backfill_blank_recipe_instructions::Migration),
             Box::new(m20261026_000022_resplit_units_from_ingredient_names::Migration),
+            Box::new(m20261230_000023_add_person_nutrition_targets::Migration),
         ]
     }
 }

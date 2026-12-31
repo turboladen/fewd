@@ -18,6 +18,32 @@ pub struct PersonWithPrefs {
     pub notes: Option<String>,
     pub drink_preferences: Vec<String>,
     pub drink_dislikes: Vec<String>,
+    /// Daily nutrition targets; absent when none of the four is set.
+    pub targets: Option<NutritionTargetsOut>,
+}
+
+/// A person's daily nutrition targets. Calories are kilocalories and the
+/// rest are grams; a target nobody has set is null.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NutritionTargetsOut {
+    pub calories: Option<i32>,
+    pub protein_grams: Option<i32>,
+    pub carbs_grams: Option<i32>,
+    pub fat_grams: Option<i32>,
+}
+
+fn targets_out(person: &person::Model) -> Option<NutritionTargetsOut> {
+    let targets = NutritionTargetsOut {
+        calories: person.calorie_target,
+        protein_grams: person.protein_target_grams,
+        carbs_grams: person.carbs_target_grams,
+        fat_grams: person.fat_target_grams,
+    };
+    let any_set = targets.calories.is_some()
+        || targets.protein_grams.is_some()
+        || targets.carbs_grams.is_some()
+        || targets.fat_grams.is_some();
+    any_set.then_some(targets)
 }
 
 pub fn person_to_prefs(person: &person::Model) -> Result<PersonWithPrefs, String> {
@@ -46,6 +72,7 @@ pub fn person_to_prefs(person: &person::Model) -> Result<PersonWithPrefs, String
         notes: person.notes.clone(),
         drink_preferences,
         drink_dislikes,
+        targets: targets_out(person),
     })
 }
 
@@ -57,7 +84,7 @@ pub fn person_to_prefs(person: &person::Model) -> Result<PersonWithPrefs, String
 // change" rather than letting `Some("")` act as a back-door clear. An empty
 // list passes through as a real write that replaces the stored list, which is
 // how bad data gets cleaned up, so it is never coalesced to "no change".
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePersonInput {
     pub name: String,
@@ -71,6 +98,24 @@ pub struct UpdatePersonInput {
     pub drink_preferences: Option<Vec<String>>,
     #[serde(default)]
     pub drink_dislikes: Option<Vec<String>>,
+    /// Daily calorie target in kilocalories, 1 to 10000. Send 0 to clear it.
+    #[serde(default)]
+    pub calorie_target: Option<i32>,
+    /// Daily protein target in grams, 1 to 1000. Send 0 to clear it.
+    #[serde(default)]
+    pub protein_target_grams: Option<i32>,
+    /// Daily carbohydrate target in grams, 1 to 1000. Send 0 to clear it.
+    #[serde(default)]
+    pub carbs_target_grams: Option<i32>,
+    /// Daily fat target in grams, 1 to 1000. Send 0 to clear it.
+    #[serde(default)]
+    pub fat_target_grams: Option<i32>,
+}
+
+/// Map a target input to the DTO's three-state field: 0 clears, any other
+/// number is passed on for the service to range-check.
+fn target_in(value: Option<i32>) -> Option<Option<i32>> {
+    value.map(|n| if n == 0 { None } else { Some(n) })
 }
 
 /// Translate `UpdatePersonInput` into the existing `UpdatePersonDto` the
@@ -92,6 +137,10 @@ pub fn update_person_input_to_dto(input: UpdatePersonInput) -> UpdatePersonDto {
         favorites: input.favorites,
         drink_preferences: input.drink_preferences,
         drink_dislikes: input.drink_dislikes,
+        calorie_target: target_in(input.calorie_target),
+        protein_target_grams: target_in(input.protein_target_grams),
+        carbs_target_grams: target_in(input.carbs_target_grams),
+        fat_target_grams: target_in(input.fat_target_grams),
     }
 }
 
@@ -100,7 +149,7 @@ pub fn update_person_input_to_dto(input: UpdatePersonInput) -> UpdatePersonDto {
 /// dietary goals, likes, dislikes, notes, and drink preferences in one place
 /// so AI clients that auto-load resources have immediate context.
 ///
-/// Every person's block always emits all six bullets in the same order so
+/// Every person's block always emits all seven bullets in the same order so
 /// the reader can tell "empty field" from "field not rendered": an empty
 /// list, `None`, or whitespace-only value becomes `_none_` rather
 /// than a missing line.
@@ -138,9 +187,31 @@ pub fn render_family_overview(people: &[person::Model]) -> Result<String, String
             "- **Drink dislikes**: {}\n",
             list_or_none(&prefs.drink_dislikes)
         ));
+        out.push_str(&format!(
+            "- **Daily targets**: {}\n",
+            targets_line(prefs.targets.as_ref())
+        ));
         out.push('\n');
     }
     Ok(out)
+}
+
+/// Render the targets that are set as `2000 kcal, 120 g protein`, or the
+/// none marker when all four are unset.
+fn targets_line(targets: Option<&NutritionTargetsOut>) -> String {
+    let Some(t) = targets else {
+        return NONE_MARKER.to_string();
+    };
+    let parts: Vec<String> = [
+        t.calories.map(|n| format!("{n} kcal")),
+        t.protein_grams.map(|n| format!("{n} g protein")),
+        t.carbs_grams.map(|n| format!("{n} g carbs")),
+        t.fat_grams.map(|n| format!("{n} g fat")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    parts.join(", ")
 }
 
 const NONE_MARKER: &str = "_none_";
@@ -176,6 +247,10 @@ mod tests {
             notes: Some("picky about onions".into()),
             drink_preferences: Some("[\"whiskey neat\",\"tonic + lime\"]".into()),
             drink_dislikes: Some("[\"gin\"]".into()),
+            calorie_target: None,
+            protein_target_grams: None,
+            carbs_target_grams: None,
+            fat_target_grams: None,
             is_active: true,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -199,6 +274,22 @@ mod tests {
     }
 
     #[test]
+    fn family_overview_shows_targets_and_none_sentinel() {
+        let mut set = mk_person("Alice");
+        set.calorie_target = Some(2200);
+        set.protein_target_grams = Some(140);
+        set.fat_target_grams = Some(70);
+        let unset = mk_person("Bob");
+
+        let out = render_family_overview(&[set, unset]).unwrap();
+        assert!(
+            out.contains("**Daily targets**: 2200 kcal, 140 g protein, 70 g fat\n"),
+            "{out}"
+        );
+        assert!(out.contains("**Daily targets**: _none_\n"), "{out}");
+    }
+
+    #[test]
     fn family_overview_with_no_people_is_explicit() {
         let out = render_family_overview(&[]).unwrap();
         assert!(out.contains("No active family members"));
@@ -206,7 +297,7 @@ mod tests {
 
     #[test]
     fn family_overview_always_renders_every_bullet_even_when_empty() {
-        // Every person section must emit all six bullets in the same
+        // Every person section must emit all seven bullets in the same
         // order so an "empty field" can't be mistaken for "not rendered".
         let mut p = mk_person("Vivienne");
         p.dietary_goals = None;
@@ -301,6 +392,7 @@ mod tests {
             favorites: Some(vec!["mac and cheese".into()]),
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         };
         let dto = update_person_input_to_dto(input);
         assert!(
@@ -331,6 +423,7 @@ mod tests {
             favorites: None,
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         });
         assert_eq!(dto.notes, None);
         assert_eq!(dto.dietary_goals, None);
@@ -352,6 +445,7 @@ mod tests {
                 favorites: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             });
             assert!(
                 dto.notes.is_none(),
@@ -369,6 +463,7 @@ mod tests {
             favorites: None,
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         });
         assert_eq!(
             dto.notes,

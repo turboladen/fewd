@@ -10,6 +10,7 @@ pub mod mcp_token_service;
 pub mod meal_service;
 pub mod meal_template_service;
 pub mod normalize;
+pub mod nutrition_summary_service;
 pub mod pantry_classifier;
 pub mod paren_notes;
 pub mod person_service;

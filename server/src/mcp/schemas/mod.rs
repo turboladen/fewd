@@ -13,6 +13,7 @@
 //!   `list_diet_tags` tool and the `fewd://diet-tags` resource.
 //! - [`meals`] — meal list payload, `create_meal` input, and the
 //!   slug/name → id resolvers.
+//! - [`nutrition`] — `get_nutrition_summary` input and per-person-day output.
 //! - [`people`] — family-member payload + the `fewd://family/overview`
 //!   Markdown renderer.
 //! - [`shopping`] — shopping-list output.
@@ -41,6 +42,7 @@ mod common;
 pub(crate) mod diet_tags;
 pub(crate) mod errors;
 mod meals;
+mod nutrition;
 mod people;
 pub(crate) mod printable;
 mod prompts;
@@ -57,6 +59,9 @@ pub(super) use errors::CreateMealError;
 pub(super) use meals::{
     create_meal_input_to_dto, meal_to_brief, update_meal_input_to_dto, CreateMealInput,
     DeleteMealInput, UpdateMealInput,
+};
+pub(super) use nutrition::{
+    day_nutrition_to_out, unreadable_meal_out, NutritionSummaryOut, NutritionSummaryParams,
 };
 pub(super) use people::{
     person_to_prefs, render_family_overview, update_person_input_to_dto, UpdatePersonInput,
