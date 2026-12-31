@@ -56,6 +56,7 @@ mod shopping;
 // schemas exist to feed handler.rs, not the rest of the crate. `printable`
 // is the exception: the renderer lives in `services::printable_service` and
 // imports the input types directly through this re-export.
+pub(crate) use common::validate_date_yyyy_mm_dd;
 pub(super) use common::{DateRangeParams, EmptyParams, GetRecipeParams};
 pub(super) use diet_tags::{diet_tags_payload, render_diet_tags_markdown};
 pub(super) use errors::CreateMealError;
@@ -74,7 +75,7 @@ pub(super) use prep::{
     CreatePrepSessionInput, PrepSessionIdInput, UpdatePrepSessionInput,
 };
 pub(super) use printable::PrintableInput;
-pub(super) use prompts::WeeklyDinnerPlanArgs;
+pub(super) use prompts::{PlanMealsWithPrepArgs, WeeklyDinnerPlanArgs};
 pub(super) use recipes::{
     adapt_recipe_input_to_spec, create_recipe_input_to_dto, favorite_recipe_input_to_dto,
     rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full, update_recipe_input_to_dto,

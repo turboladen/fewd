@@ -897,6 +897,16 @@ Expect: an object `{ "days": [...], "unreadable_meals": [...] }`. `days` holds o
 
 **Error path — bad dates:** the same messages as `list_meals`.
 
+## Prompts
+
+### `plan_meals_with_prep`
+
+Fetch with `prompts/get` and `{ "start_date": "2026-06-08", "end_date": "2026-06-10" }`. Expect text whose first lines state `People:` (the caller), `Dates:` and `Meal types: breakfast, lunch`, followed by nine numbered steps.
+
+**Argument rules:** `people` and `meal_types` are comma-separated, trimmed and case-insensitive, with duplicates collapsed. An unknown person, a meal type other than breakfast, lunch, dinner or snack, an empty list, a reversed range or a range over 14 days returns an `invalid_params` error that says how to fix it.
+
+**Walk-through:** with two recipes and three days, set targets with `update_person`, `create_meal` per day with a `day_of_note`, read `get_nutrition_summary`, `create_prep_session` with `meal_ids` on every task, complete a task with `complete_task_ids`, then skip the session with `skipped`.
+
 ## When to upgrade a scenario to an automated test
 
 Add an automated test (don't just keep it here) when:

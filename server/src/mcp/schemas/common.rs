@@ -105,7 +105,7 @@ pub(super) fn parse_canonical_date(value: &str) -> Option<NaiveDate> {
 /// Used by tool handlers to surface bad date formats as a tool-level
 /// error rather than letting them reach the service layer (which
 /// converts them to opaque DB errors).
-pub(super) fn validate_date_yyyy_mm_dd(
+pub(crate) fn validate_date_yyyy_mm_dd(
     value: &str,
     field: &'static str,
 ) -> Result<NaiveDate, InputError> {

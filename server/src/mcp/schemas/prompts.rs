@@ -63,3 +63,32 @@ pub struct WeeklyDinnerPlanArgs {
     )]
     pub effort_constraints: Option<String>,
 }
+
+/// Inputs to the `plan_meals_with_prep` prompt. Prompt arguments are strings,
+/// so the two lists are comma-separated.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanMealsWithPrepArgs {
+    /// First day to plan, in YYYY-MM-DD format.
+    pub start_date: String,
+
+    /// Last day to plan, in YYYY-MM-DD format. It may not be before
+    /// `start_date`, and the range may span at most 14 days.
+    pub end_date: String,
+
+    /// Names of the people to plan for, separated by commas, as the family
+    /// list spells them. Leave blank to plan for yourself.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_string_empty_as_none"
+    )]
+    pub people: Option<String>,
+
+    /// Meal types to plan, separated by commas: breakfast, lunch, dinner or
+    /// snack. Leave blank for breakfast and lunch.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_string_empty_as_none"
+    )]
+    pub meal_types: Option<String>,
+}
