@@ -7,6 +7,7 @@ use crate::dto::{
     CreatePrepSessionDto, PrepSessionDto, PrepTaskDto, PrepTaskInputDto, UpdatePrepSessionDto,
 };
 use crate::mcp::lookups::{normalize_slug, MealLookups};
+use crate::urls::{LinkOut, PublicUrls};
 
 use super::errors::{CreateMealError, InputError, ResolveError};
 
@@ -134,6 +135,8 @@ pub struct PrepSessionOut {
     pub notes: Option<String>,
     pub skipped: bool,
     pub tasks: Vec<PrepTaskOut>,
+    #[serde(flatten)]
+    pub link: LinkOut,
 }
 
 /// Translate task inputs into service inputs, resolving recipe slugs and
@@ -271,7 +274,11 @@ fn task_to_out(session_id: &str, task: &PrepTaskDto, lookups: &MealLookups) -> P
     }
 }
 
-pub fn prep_session_to_out(session: &PrepSessionDto, lookups: &MealLookups) -> PrepSessionOut {
+pub fn prep_session_to_out(
+    session: &PrepSessionDto,
+    lookups: &MealLookups,
+    urls: &PublicUrls,
+) -> PrepSessionOut {
     PrepSessionOut {
         id: session.id.clone(),
         date: session.date.clone(),
@@ -283,5 +290,6 @@ pub fn prep_session_to_out(session: &PrepSessionDto, lookups: &MealLookups) -> P
             .iter()
             .map(|t| task_to_out(&session.id, t, lookups))
             .collect(),
+        link: urls.prep_session(&session.id),
     }
 }

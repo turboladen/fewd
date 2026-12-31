@@ -4,6 +4,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{header, StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::Router;
+use fewd_lib::urls::PublicUrls;
 use fewd_lib::{db, mcp, routes, AppState};
 use rust_embed::Embed;
 use tower_http::trace::TraceLayer;
@@ -21,6 +22,15 @@ async fn main() {
         .unwrap_or_else(|_| "3000".to_string())
         .parse()
         .expect("PORT must be a valid number");
+
+    let public_urls = match std::env::var("PUBLIC_BASE_URL") {
+        Ok(raw) => PublicUrls::from_env_value(Some(&raw)),
+        Err(std::env::VarError::NotPresent) => Ok(PublicUrls::default()),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("PUBLIC_BASE_URL must be valid UTF-8".to_string())
+        }
+    }
+    .unwrap_or_else(|message| panic!("{message}"));
 
     tracing::info!("Initializing database at {}", db_path);
     let db = db::init(&db_path)
@@ -40,7 +50,7 @@ async fn main() {
         .fallback(serve_spa);
 
     let app = Router::new()
-        .nest_service("/mcp", mcp::router(state.db.clone()))
+        .nest_service("/mcp", mcp::router_with_urls(state.db.clone(), public_urls))
         .merge(api_and_spa)
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024)) // 10 MB
         .layer(TraceLayer::new_for_http())

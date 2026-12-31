@@ -8,6 +8,7 @@ use crate::entities::meal;
 
 use crate::mcp::lookups::{normalize_slug, MealLookups};
 use crate::services::normalize::person_name_key;
+use crate::urls::{LinkOut, PublicUrls};
 
 use super::common::{
     ingredient_in, ingredient_out, parse_json, validate_date_yyyy_mm_dd, IngredientOut,
@@ -42,6 +43,8 @@ pub struct MealBrief {
     pub meal_type: String,
     pub order_index: i32,
     pub servings: Vec<ServingOut>,
+    #[serde(flatten)]
+    pub link: LinkOut,
 }
 
 /// Input for `create_meal`. Uses `person_name` and `recipe_slug` instead of
@@ -139,7 +142,11 @@ fn one_f64() -> f64 {
 
 // ─── Read side: meal → MealBrief ────────────────────────────────
 
-pub fn meal_to_brief(meal: &meal::Model, lookups: &MealLookups) -> Result<MealBrief, String> {
+pub fn meal_to_brief(
+    meal: &meal::Model,
+    lookups: &MealLookups,
+    urls: &PublicUrls,
+) -> Result<MealBrief, String> {
     let servings: Vec<PersonServingDto> = parse_json(&meal.servings, "meal servings")?;
     let servings_out = servings
         .into_iter()
@@ -151,6 +158,7 @@ pub fn meal_to_brief(meal: &meal::Model, lookups: &MealLookups) -> Result<MealBr
         meal_type: meal.meal_type.to_string(),
         order_index: meal.order_index,
         servings: servings_out,
+        link: urls.meal(&meal.id, None),
     })
 }
 
@@ -766,7 +774,7 @@ mod tests {
         let lookups =
             MealLookups::from_people_and_recipes(vec![("alice-id".into(), "Alice".into())], vec![]);
 
-        let brief = meal_to_brief(&meal, &lookups).unwrap();
+        let brief = meal_to_brief(&meal, &lookups, &PublicUrls::default()).unwrap();
         assert_eq!(brief.servings.len(), 1);
         match &brief.servings[0] {
             ServingOut::Recipe {
@@ -807,7 +815,7 @@ mod tests {
             vec![],
             vec![("rid".into(), "carbonara".into(), "Carbonara".into())],
         );
-        let brief = meal_to_brief(&meal, &lookups).unwrap();
+        let brief = meal_to_brief(&meal, &lookups, &PublicUrls::default()).unwrap();
         match &brief.servings[0] {
             ServingOut::Recipe { person_name, .. } => {
                 assert!(person_name.contains("inactive"));

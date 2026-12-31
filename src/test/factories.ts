@@ -1,6 +1,7 @@
 import type { Meal, PersonServing } from '../types/meal'
 import type { MealTemplate } from '../types/mealTemplate'
 import type { Person } from '../types/person'
+import type { PrepSession, PrepTask } from '../types/prep'
 import type { Ingredient, Recipe, RecipePickerOption } from '../types/recipe'
 import type { AggregatedIngredient, IngredientSource } from '../types/shopping'
 
@@ -136,6 +137,32 @@ export function makeAggregatedIngredient(
     total_amount: { type: 'single', value: 4 },
     total_unit: 'cups',
     items: [makeIngredientSource()],
+    ...overrides,
+  }
+}
+
+export function makePrepTask(overrides: Partial<PrepTask> = {}): PrepTask {
+  return {
+    id: 't1',
+    order_index: 0,
+    text: 'Chop the onions',
+    duration_minutes: null,
+    recipe_id: null,
+    meal_ids: [],
+    person_ids: [],
+    completed_at: null,
+    ...overrides,
+  }
+}
+
+export function makePrepSession(overrides: Partial<PrepSession> = {}): PrepSession {
+  return {
+    id: 's1',
+    date: '2026-04-26',
+    title: 'Sunday prep',
+    notes: null,
+    skipped_at: null,
+    tasks: [],
     ...overrides,
   }
 }

@@ -82,3 +82,30 @@ pub(super) use recipes::{
     RecipePageOut, SearchRecipesParams, UnrateRecipeInput, UpdateRecipeInput,
 };
 pub(super) use shopping::shopping_item_from_dto;
+
+#[cfg(test)]
+mod link_schema_tests {
+    use super::meals::MealBrief;
+    use super::prep::PrepSessionOut;
+    use super::recipes::{RecipeBrief, RecipeFull};
+
+    fn schema<T: schemars::JsonSchema>() -> serde_json::Value {
+        serde_json::to_value(schemars::schema_for!(T)).expect("schema serializes")
+    }
+
+    // The flattened link fields must appear as ordinary properties, so the
+    // generated output schemas describe the `url` the tools return.
+    #[test]
+    fn link_bearing_outputs_generate_a_schema_with_url_properties() {
+        for schema in [
+            schema::<MealBrief>(),
+            schema::<PrepSessionOut>(),
+            schema::<RecipeBrief>(),
+            schema::<RecipeFull>(),
+        ] {
+            let props = &schema["properties"];
+            assert!(props.get("url").is_some(), "{schema}");
+            assert!(props.get("url_note").is_some(), "{schema}");
+        }
+    }
+}
