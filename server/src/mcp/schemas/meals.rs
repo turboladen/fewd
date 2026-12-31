@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{CreateMealDto, MealType, PersonServingDto};
+use crate::dto::{CreateMealDto, MealType, PersonServingDto, UpdateMealDto};
 use crate::entities::meal;
 
 use crate::mcp::lookups::{normalize_slug, MealLookups};
@@ -59,6 +59,35 @@ pub struct CreateMealInput {
     #[serde(default)]
     pub order_index: Option<i32>,
     pub servings: Vec<ServingInput>,
+}
+
+/// Input for `update_meal`. Only the fields sent are written.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateMealInput {
+    /// The meal's `id`, as returned by `list_meals`.
+    pub id: String,
+    /// New date of the meal in YYYY-MM-DD format.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// New meal type: "breakfast", "lunch", "dinner", or "snack".
+    #[serde(default)]
+    pub meal_type: Option<String>,
+    /// New slot position within the day.
+    #[serde(default)]
+    pub order_index: Option<i32>,
+    /// The complete new list of servings. It replaces the stored list whole,
+    /// so include every serving the meal should keep.
+    #[serde(default)]
+    pub servings: Option<Vec<ServingInput>>,
+}
+
+/// Input for `delete_meal`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteMealInput {
+    /// The meal's `id`, as returned by `list_meals`.
+    pub id: String,
 }
 
 /// One serving assignment within a meal. `kind = "recipe"` references an
@@ -205,30 +234,79 @@ pub fn create_meal_input_to_dto(
         .parse()
         .map_err(|_| InputError::UnknownMealType(input.meal_type.clone()))?;
 
-    for s in &input.servings {
-        if let ServingInput::Recipe { servings_count, .. } = s {
-            if !servings_count.is_finite() || *servings_count <= 0.0 {
-                return Err(InputError::NonPositiveServingsCount(*servings_count).into());
-            }
-        }
-    }
-
     let order_index = input
         .order_index
         .unwrap_or_else(|| default_order_index(meal_type));
 
-    let servings = input
-        .servings
-        .into_iter()
-        .enumerate()
-        .map(|(index, s)| serving_input_to_dto(index + 1, s, lookups))
-        .collect::<Result<Vec<_>, _>>()?;
+    let servings = servings_input_to_dto(input.servings, lookups)?;
     Ok(CreateMealDto {
         date: input.date,
         meal_type,
         order_index,
         servings,
     })
+}
+
+/// Converts a list of serving inputs into DTOs, rejecting a non-positive
+/// `servings_count` and resolving person names and recipe slugs.
+pub fn servings_input_to_dto(
+    servings: Vec<ServingInput>,
+    lookups: &MealLookups,
+) -> Result<Vec<PersonServingDto>, CreateMealError> {
+    for s in &servings {
+        if let ServingInput::Recipe { servings_count, .. } = s {
+            if !servings_count.is_finite() || *servings_count <= 0.0 {
+                return Err(InputError::NonPositiveServingsCount(*servings_count).into());
+            }
+        }
+    }
+    servings
+        .into_iter()
+        .enumerate()
+        .map(|(index, s)| serving_input_to_dto(index + 1, s, lookups))
+        .collect()
+}
+
+/// Converts an `update_meal` input into the meal id and the partial update
+/// the service applies. Omitted fields stay `None`, so they are not written.
+///
+/// `stored` is the meal as it is now. Changing `meal_type` without an
+/// `order_index` moves a meal that sits in its type's default slot to the new
+/// type's default slot, so the planner still shows it; a meal in a custom slot
+/// keeps its index.
+pub fn update_meal_input_to_dto(
+    input: UpdateMealInput,
+    stored: &crate::entities::meal::Model,
+    lookups: &MealLookups,
+) -> Result<(String, UpdateMealDto), CreateMealError> {
+    if let Some(date) = &input.date {
+        validate_date_yyyy_mm_dd(date, "date")?;
+    }
+    let meal_type = input
+        .meal_type
+        .map(|raw| {
+            raw.parse::<MealType>()
+                .map_err(|_| InputError::UnknownMealType(raw))
+        })
+        .transpose()?;
+    let servings = input
+        .servings
+        .map(|s| servings_input_to_dto(s, lookups))
+        .transpose()?;
+    let order_index = input.order_index.or_else(|| {
+        let new_type = meal_type?;
+        (stored.order_index == default_order_index(stored.meal_type))
+            .then(|| default_order_index(new_type))
+    });
+    Ok((
+        input.id,
+        UpdateMealDto {
+            date: input.date,
+            meal_type,
+            order_index,
+            servings,
+        },
+    ))
 }
 
 /// Default `order_index` for a given canonical meal_type, matching the UI's

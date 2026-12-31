@@ -747,6 +747,56 @@ Expect: tool-level error mentioning the unknown name AND pointing at `list_peopl
 
 **Error path — blank person or slug:** the same call with `"person_name": "  "` returns `serving #1: person_name must not be empty or whitespace-only`, and with a blank `recipe_slug` it returns `serving #1: recipe_slug must not be empty or whitespace-only`. Each names the missing field, so the caller fills it in rather than correcting a typo; the person error still points at `list_people` for valid names.
 
+### `update_meal`
+
+State-changing. Revises a scheduled meal, identified by the `id` that `list_meals` returns. Only the fields sent are written.
+
+**Happy path — move a meal:**
+
+```json
+{ "id": "<meal id>", "date": "2026-05-16" }
+```
+
+Expect: the updated meal on the new date, with `meal_type`, `order_index`, and `servings` unchanged. `list_meals` over both dates agrees.
+
+**Happy path — replace servings:**
+
+```json
+{
+  "id": "<meal id>",
+  "servings": [
+    {
+      "kind": "recipe",
+      "person_name": "Alice",
+      "recipe_slug": "chicken-pot-pie",
+      "servings_count": 2.0
+    }
+  ]
+}
+```
+
+Expect: the returned `servings` is exactly the list sent. `servings` replaces the stored list whole, so a serving left out of the call is gone.
+
+**Error path — unknown id:** `{ "id": "no-such-meal" }` returns a tool-level error naming the id and pointing at `list_meals`.
+
+**Error path — unknown recipe slug or person:** the same messages `create_meal` produces, pointing at `search_recipes` or `list_people`.
+
+---
+
+### `delete_meal`
+
+State-changing and permanent. Removes a scheduled meal, identified by the `id` that `list_meals` returns.
+
+**Happy path:**
+
+```json
+{ "id": "<meal id>" }
+```
+
+Expect: `{ "deleted": { ... } }` holding the meal as it was, with recipes and people resolved to slugs and names. `list_meals` over the meal's date no longer shows it.
+
+**Error path — unknown id:** `{ "id": "no-such-meal" }` returns a tool-level error naming the id and pointing at `list_meals`. Deleting the same meal twice produces this error the second time.
+
 ## When to upgrade a scenario to an automated test
 
 Add an automated test (don't just keep it here) when:
