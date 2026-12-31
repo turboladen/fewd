@@ -107,7 +107,8 @@ serving's meal, its recipe is unset or matches the serving's recipe, and its peo
 includes the serving's person.
 
 - **Prepped**: at least one task applies, and every applicable task is complete.
-- **Not prepped**: an applicable task is incomplete, or its session is skipped.
+- **Not prepped**: an applicable task is incomplete. A completed task counts even when its
+  session is skipped; skipping only changes how the page words the outstanding tasks.
 - **No prep planned**: no task applies.
 
 The meal page shows one section per serving and reads that state for each:
