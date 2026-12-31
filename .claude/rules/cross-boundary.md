@@ -24,7 +24,15 @@ The reason is that an HTML form, `fetch` or `sendBeacon` can POST cross-site wit
 
 ## MCP wire shapes are not the HTTP DTOs
 
-Ingredient amounts are tagged `{"type":"single"}` over `/api` and `{"kind":"single"}` over `/mcp`; recipes are addressed by uuid `id` over HTTP and by `slug` over MCP. Read a tool's schema from `tools/list` rather than reusing a DTO.
+Ingredient amounts are tagged `{"type":"single"}` over `/api` and `{"kind":"single"}` over `/mcp`; MCP addresses recipes by `slug` only. Read a tool's schema from `tools/list` rather than reusing a DTO.
+
+## Recipes have two addresses
+
+`GET /api/recipes/{id}` and the web page `/recipes/<x>` take the recipe's **slug**; `PUT`, `DELETE`, `POST /api/recipes/{id}/scale` and the `recipe_id` stored in a meal's servings take the row **id**. A page that holds a serving's `recipe_id` finds the recipe in the list by id and links to it by `recipe.slug`. Give test fixtures an `id` and `slug` that differ, because a fixture where they match hides a link built from the wrong one.
+
+## Prep state is derived, never stored
+
+Whether a serving is prepped is computed from prep task rows on every read (`server/src/services/prep_state.rs`). Every edit path must fail toward "not prepped": a page that wrongly says prepped folds the recipe away from the cook. A finished task must never come to cover a serving it was not done for, which is why `MealService::update` detaches tasks and why a replaced task list carries completion only when text and links both match.
 
 ## Database path
 

@@ -31,3 +31,7 @@ When several agents commit in parallel, each writes its commit message to a file
 Never run `git stash` in a worktree. The stash stack is shared by the main checkout and every worktree, so one agent's `stash pop` can apply another agent's changes. To show a new test failing against the unfixed code, commit first, then restore only the production files with `git checkout HEAD~1 -- <path>`, run the tests, and put them back with `git checkout HEAD -- <path>`.
 
 Parallel PRs that each append tests to the same file, such as `server/tests/recipe_routes_test.rs`, conflict at its end once one merges. Rebase the next branch onto `main`, keep both sides, rerun its gates, and force-push with `--force-with-lease`.
+
+## Squashing a stack before merge
+
+To squash every branch of a stack to one commit without rebasing, chain `git commit-tree -S <branch>^{tree} -p <new-parent> -F <msg-file>` from the bottom up, then point each branch at its new commit (`git branch -f`, or `git reset --soft` for the checked-out one). The trees are unchanged, so `git diff --quiet <old-tip> <branch>` confirms each one. `commit-tree` signs only with `-S`, even when `commit.gpgsign` is true. Push with `gh stack push` after running verify, and merge with `gh stack merge <top-pr> --yes --squash`.
