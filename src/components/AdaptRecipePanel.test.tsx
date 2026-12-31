@@ -229,4 +229,31 @@ describe('AdaptRecipePanel', () => {
     expect(screen.getByText('corn tortillas')).toBeInTheDocument()
     expect(screen.getByText(/\bor\b/)).toBeInTheDocument()
   })
+
+  it('saving a draft directly posts its make-ahead facts', () => {
+    render(<AdaptRecipePanel {...defaultProps} />)
+    fireEvent.click(screen.getByText('Generate Adapted Recipe'))
+
+    const draft: CreateRecipeDto = {
+      name: 'Vegetarian chili',
+      source: 'ai_adapted',
+      servings: 4,
+      instructions: 'Simmer the beans.',
+      tags: [],
+      ingredients: [{ name: 'beans', amount: { type: 'single', value: 2 }, unit: 'cup' }],
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat gently.',
+    }
+    const onSuccess = mockMutate.mock.calls[0][1].onSuccess as (r: CreateRecipeDto) => void
+    act(() => onSuccess(draft))
+    fireEvent.click(screen.getByText('Save Recipe'))
+
+    expect(mockCreateMutate).toHaveBeenCalledOnce()
+    expect(mockCreateMutate.mock.calls[0][0]).toMatchObject({
+      keeps_days: 4,
+      freezer_friendly: true,
+      make_ahead_notes: 'Reheat gently.',
+    })
+  })
 })

@@ -77,6 +77,9 @@ fn test_recipe_dto(name: &str) -> CreateRecipeDto {
         tags: vec!["dinner".to_string(), "easy".to_string()],
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
     }
 }
 
@@ -578,6 +581,9 @@ async fn recipe_update_partial() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: None,
     };
@@ -926,6 +932,9 @@ async fn recipe_set_rating() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(4.0)),
     };
@@ -964,6 +973,9 @@ async fn recipe_rating_rejects_invalid_values() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(0.0)),
     };
@@ -989,6 +1001,9 @@ async fn recipe_rating_rejects_invalid_values() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(5.5)),
     };
@@ -1014,6 +1029,9 @@ async fn recipe_rating_rejects_invalid_values() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(0.4)),
     };
@@ -1861,6 +1879,9 @@ async fn suggestion_forgotten_hits() {
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(5.0)),
     };
@@ -2190,6 +2211,38 @@ fn adapter_parse_response_valid_json() {
     assert_eq!(result.name, "Keto Tacos");
     assert_eq!(result.source, "ai_adapted");
     assert_eq!(result.parent_recipe_id, Some("original-123".to_string()));
+}
+
+#[tokio::test]
+async fn adapt_draft_carries_the_parents_make_ahead_facts() {
+    let db = setup_db().await;
+    let parent = RecipeService::create(
+        &db,
+        CreateRecipeDto {
+            keeps_days: Some(4),
+            freezer_friendly: Some(true),
+            make_ahead_notes: Some("Reheat gently.".to_string()),
+            ..test_recipe_dto("Chili")
+        },
+    )
+    .await
+    .unwrap();
+    // The model's reply has no make-ahead fields, as in a real adaptation.
+    let json = r#"{
+        "name": "Vegetarian Chili",
+        "source": "something_wrong",
+        "servings": 4,
+        "instructions": "Step 1: Simmer beans",
+        "ingredients": [{"name": "beans", "amount": {"type": "single", "value": 2.0}, "unit": "cup", "notes": null}],
+        "tags": []
+    }"#;
+
+    let draft = RecipeAdapter::draft_from_response(json, &parent).unwrap();
+
+    assert_eq!(draft.parent_recipe_id, Some(parent.id.clone()));
+    assert_eq!(draft.keeps_days, Some(4));
+    assert_eq!(draft.freezer_friendly, Some(true));
+    assert_eq!(draft.make_ahead_notes.as_deref(), Some("Reheat gently."));
 }
 
 #[test]
@@ -3177,6 +3230,9 @@ mod recipe_discovery {
             tags: tags.into_iter().map(str::to_string).collect(),
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         }
     }
 
@@ -3628,6 +3684,9 @@ mod recipe_discovery {
             tags: vec![],
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         };
         RecipeService::create(&db, dto).await.unwrap();
 
@@ -3976,6 +4035,9 @@ mod recipe_discovery {
             tags: vec![],
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         };
         RecipeService::create(&db, dto).await.unwrap();
         // Control: a recipe that DOES have "olives" in an ingredient name
@@ -6443,4 +6505,266 @@ async fn summary_lists_non_positive_servings_count_as_uncounted() {
             "count {count}"
         );
     }
+}
+
+// --- Recipe make-ahead facts ---
+
+fn make_ahead_dto(name: &str, keeps_days: Option<i32>) -> CreateRecipeDto {
+    CreateRecipeDto {
+        keeps_days,
+        freezer_friendly: Some(true),
+        make_ahead_notes: Some("Reheat covered at 350F.".to_string()),
+        ..test_recipe_dto(name)
+    }
+}
+
+fn update_make_ahead(
+    keeps_days: Option<Option<i32>>,
+    freezer_friendly: Option<Option<bool>>,
+    make_ahead_notes: Option<Option<String>>,
+) -> UpdateRecipeDto {
+    UpdateRecipeDto {
+        name: None,
+        description: None,
+        prep_time: None,
+        cook_time: None,
+        total_time: None,
+        servings: None,
+        portion_size: None,
+        instructions: None,
+        ingredients: None,
+        nutrition_per_serving: None,
+        tags: None,
+        notes: None,
+        icon: None,
+        keeps_days,
+        freezer_friendly,
+        make_ahead_notes,
+        is_favorite: None,
+        rating: None,
+    }
+}
+
+#[tokio::test]
+async fn recipe_make_ahead_round_trips() {
+    let db = setup_db().await;
+    let created = RecipeService::create(&db, make_ahead_dto("Lasagna", Some(4)))
+        .await
+        .unwrap();
+    assert_eq!(created.keeps_days, Some(4));
+    assert_eq!(created.freezer_friendly, Some(true));
+    assert_eq!(
+        created.make_ahead_notes.as_deref(),
+        Some("Reheat covered at 350F.")
+    );
+
+    let stored = RecipeService::get_by_id(&db, created.id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.keeps_days, Some(4));
+    assert_eq!(stored.freezer_friendly, Some(true));
+    assert_eq!(
+        stored.make_ahead_notes.as_deref(),
+        Some("Reheat covered at 350F.")
+    );
+
+    let updated = RecipeService::update(
+        &db,
+        created.id.clone(),
+        update_make_ahead(
+            Some(Some(0)),
+            Some(Some(false)),
+            Some(Some("  Serve fresh.  ".to_string())),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.keeps_days, Some(0));
+    assert_eq!(updated.freezer_friendly, Some(false));
+    assert_eq!(updated.make_ahead_notes.as_deref(), Some("Serve fresh."));
+
+    // An update that leaves the fields out keeps the stored values.
+    let untouched = RecipeService::update(
+        &db,
+        created.id,
+        UpdateRecipeDto {
+            notes: Some(Some("Family favorite".to_string())),
+            ..update_make_ahead(None, None, None)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(untouched.keeps_days, Some(0));
+    assert_eq!(untouched.freezer_friendly, Some(false));
+    assert_eq!(untouched.make_ahead_notes.as_deref(), Some("Serve fresh."));
+}
+
+#[tokio::test]
+async fn recipe_make_ahead_blank_notes_are_stored_as_null() {
+    let db = setup_db().await;
+    let created = RecipeService::create(
+        &db,
+        CreateRecipeDto {
+            make_ahead_notes: Some("   ".to_string()),
+            ..test_recipe_dto("Soup")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.make_ahead_notes, None);
+
+    let with_notes = RecipeService::create(&db, make_ahead_dto("Stew", Some(3)))
+        .await
+        .unwrap();
+    assert!(with_notes.make_ahead_notes.is_some());
+    let updated = RecipeService::update(
+        &db,
+        with_notes.id,
+        update_make_ahead(None, None, Some(Some("\n\t".to_string()))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.make_ahead_notes, None);
+}
+
+#[tokio::test]
+async fn recipe_make_ahead_clears_with_explicit_null() {
+    let db = setup_db().await;
+    let created = RecipeService::create(&db, make_ahead_dto("Chili", Some(5)))
+        .await
+        .unwrap();
+    assert_eq!(created.keeps_days, Some(5));
+    assert_eq!(created.freezer_friendly, Some(true));
+    assert!(created.make_ahead_notes.is_some());
+
+    let cleared = RecipeService::update(
+        &db,
+        created.id.clone(),
+        update_make_ahead(Some(None), Some(None), Some(None)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared.keeps_days, None);
+    assert_eq!(cleared.freezer_friendly, None);
+    assert_eq!(cleared.make_ahead_notes, None);
+
+    let stored = RecipeService::get_by_id(&db, created.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.keeps_days, None);
+    assert_eq!(stored.freezer_friendly, None);
+    assert_eq!(stored.make_ahead_notes, None);
+
+    // Over the wire, JSON null clears and an absent key leaves the value.
+    let null_body: UpdateRecipeDto = serde_json::from_str(r#"{"keeps_days": null}"#).unwrap();
+    assert_eq!(null_body.keeps_days, Some(None));
+    let absent_body: UpdateRecipeDto = serde_json::from_str("{}").unwrap();
+    assert_eq!(absent_body.keeps_days, None);
+}
+
+#[tokio::test]
+async fn keeps_days_out_of_range_is_rejected() {
+    let db = setup_db().await;
+    for bad in [-1, 366] {
+        let err = RecipeService::create(&db, make_ahead_dto("Too Long", Some(bad)))
+            .await
+            .unwrap_err();
+        let message = validation_message(&err);
+        assert!(message.starts_with("keeps_days"), "{message}");
+        assert!(message.contains("0 to 365"), "{message}");
+        assert!(message.contains(&format!("got {bad}")), "{message}");
+    }
+    assert!(RecipeService::get_all(&db).await.unwrap().is_empty());
+
+    let ok = RecipeService::create(&db, make_ahead_dto("Edge", Some(365)))
+        .await
+        .unwrap();
+    for bad in [-1, 366] {
+        let err = RecipeService::update(
+            &db,
+            ok.id.clone(),
+            update_make_ahead(Some(Some(bad)), None, None),
+        )
+        .await
+        .unwrap_err();
+        let message = validation_message(&err);
+        assert!(message.starts_with("keeps_days"), "{message}");
+        assert!(message.contains(&format!("got {bad}")), "{message}");
+    }
+    let stored = RecipeService::get_by_id(&db, ok.id).await.unwrap().unwrap();
+    assert_eq!(stored.keeps_days, Some(365));
+}
+
+#[tokio::test]
+async fn search_min_keeps_days_excludes_null_and_shorter() {
+    let db = setup_db().await;
+    for (name, keeps) in [
+        ("Never Set", None),
+        ("Fresh Only", Some(0)),
+        ("Three Days", Some(3)),
+        ("Five Days", Some(5)),
+    ] {
+        RecipeService::create(&db, make_ahead_dto(name, keeps))
+            .await
+            .unwrap();
+    }
+
+    let search = |min: i32| {
+        let db = &db;
+        async move {
+            let found = RecipeService::search_filtered(
+                db,
+                SearchFilters {
+                    min_keeps_days: Some(min),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            found.into_iter().map(|r| r.name).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(search(3).await, vec!["Five Days", "Three Days"]);
+    assert_eq!(search(4).await, vec!["Five Days"]);
+    // Zero is a real filter value, and still skips the recipe with no value.
+    assert_eq!(
+        search(0).await,
+        vec!["Five Days", "Fresh Only", "Three Days"]
+    );
+}
+
+#[tokio::test]
+async fn scaled_and_adapted_children_copy_make_ahead() {
+    use fewd_lib::services::recipe_variant::{build_variant_dto, VariantSpec};
+
+    let db = setup_db().await;
+    let parent = RecipeService::create(&db, make_ahead_dto("Lasagna", Some(4)))
+        .await
+        .unwrap();
+
+    let dto = build_variant_dto(
+        &parent,
+        VariantSpec {
+            name: "Lasagna, no dairy".to_string(),
+            description: None,
+            ingredient_changes: vec![],
+            instruction_change: None,
+            tags: None,
+            notes: None,
+        },
+    )
+    .unwrap();
+    let child = RecipeService::create(&db, dto).await.unwrap();
+    let stored = RecipeService::get_by_id(&db, child.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.keeps_days, Some(4));
+    assert_eq!(stored.freezer_friendly, Some(true));
+    assert_eq!(
+        stored.make_ahead_notes.as_deref(),
+        Some("Reheat covered at 350F.")
+    );
 }

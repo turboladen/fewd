@@ -7,14 +7,16 @@ use crate::dto::{CreateRecipeDto, IngredientDto, TimeValueDto, UpdateRecipeDto};
 use crate::entities::recipe::{self, Entity as Recipe};
 use crate::services::normalize::{
     drop_unusable_import_ingredients, normalize_tags, required_name, required_text,
-    trim_ingredient_names,
+    trim_ingredient_names, trimmed_or_none,
 };
 use crate::services::recipe_parser::DEFAULT_SERVINGS;
 use crate::services::recipe_scaler::scale_amounts;
 use crate::services::recipe_times::{
     drop_unusable_import_times, resolve_times, SentTimes, StoredTimes,
 };
-use crate::services::service_error::{whole_star_rating, ServiceError, ValidationError};
+use crate::services::service_error::{
+    check_keeps_days, whole_star_rating, ServiceError, ValidationError,
+};
 use crate::services::to_json;
 
 pub struct RecipeService;
@@ -148,6 +150,9 @@ pub struct SearchFilters {
     /// ingredient. Empty Vec is a no-op (treated as "no filter on this
     /// axis").
     pub included_ingredient_substrings: Vec<String>,
+    /// Recipes that keep at least this many days. A recipe with no stored
+    /// `keeps_days` never matches.
+    pub min_keeps_days: Option<i32>,
 }
 
 impl SearchFilters {
@@ -164,6 +169,7 @@ impl SearchFilters {
             && self.unplanned_since_days.is_none()
             && self.excluded_ingredient_substrings.is_empty()
             && self.included_ingredient_substrings.is_empty()
+            && self.min_keeps_days.is_none()
     }
 }
 
@@ -204,6 +210,8 @@ impl RecipeService {
         }
         required_text("instructions", &data.instructions)?;
         trim_ingredient_names("ingredients", &mut data.ingredients)?;
+        data.keeps_days.map(check_keeps_days).transpose()?;
+        let make_ahead_notes = trimmed_or_none(data.make_ahead_notes.take());
         let now = chrono::Utc::now();
         let base_slug = migration::slugify(&name);
 
@@ -253,6 +261,9 @@ impl RecipeService {
                 tags: Set(tags.clone()),
                 notes: Set(data.notes.clone()),
                 icon: Set(data.icon.clone()),
+                keeps_days: Set(data.keeps_days),
+                freezer_friendly: Set(data.freezer_friendly),
+                make_ahead_notes: Set(make_ahead_notes.clone()),
                 is_favorite: Set(false),
                 times_planned: Set(0),
                 last_planned: Set(None),
@@ -296,6 +307,9 @@ impl RecipeService {
             .rating
             .map(|rating| rating.map(whole_star_rating).transpose())
             .transpose()?;
+        if let Some(Some(keeps_days)) = data.keeps_days {
+            check_keeps_days(keeps_days)?;
+        }
 
         let existing = Recipe::find_by_id(id)
             .one(db)
@@ -387,6 +401,15 @@ impl RecipeService {
         }
         if let Some(icon) = data.icon {
             recipe.icon = Set(icon);
+        }
+        if let Some(keeps_days) = data.keeps_days {
+            recipe.keeps_days = Set(keeps_days);
+        }
+        if let Some(freezer_friendly) = data.freezer_friendly {
+            recipe.freezer_friendly = Set(freezer_friendly);
+        }
+        if let Some(make_ahead_notes) = data.make_ahead_notes {
+            recipe.make_ahead_notes = Set(trimmed_or_none(make_ahead_notes));
         }
         if let Some(is_favorite) = data.is_favorite {
             recipe.is_favorite = Set(is_favorite);
@@ -572,6 +595,12 @@ impl RecipeService {
             ));
         }
 
+        if let Some(min) = filters.min_keeps_days {
+            // A NULL `keeps_days` fails the comparison, so recipes with no
+            // stored value never match.
+            q = q.filter(recipe::Column::KeepsDays.gte(min));
+        }
+
         q.order_by_asc(recipe::Column::Slug).all(db).await
     }
 
@@ -659,6 +688,9 @@ mod tests {
             tags: vec![],
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         }
     }
 

@@ -44,7 +44,7 @@ impl RecipeAdapter {
         let response: SendMessageResponse =
             ClaudeClient::send_message(api_key, model, Some(&system_prompt), &user_message).await?;
 
-        let adapted = Self::parse_response(&response.text, &recipe.id)?;
+        let adapted = Self::draft_from_response(&response.text, recipe)?;
 
         Ok(AdaptResult {
             recipe: adapted,
@@ -161,6 +161,23 @@ Rules:
                 Some(filtered)
             })
             .collect()
+    }
+
+    /// Build the saveable draft for `parent` from Claude's response text.
+    ///
+    /// The draft links to `parent` and carries its make-ahead facts, so a
+    /// client that saves the draft as returned keeps them.
+    pub fn draft_from_response(
+        text: &str,
+        parent: &recipe::Model,
+    ) -> Result<CreateRecipeDto, ClaudeError> {
+        let mut dto = Self::parse_response(text, &parent.id)?;
+        // The adapted copy keeps the parent's make-ahead facts whatever the model
+        // returned, matching what an adapt_recipe variant copies.
+        dto.keeps_days = parent.keeps_days;
+        dto.freezer_friendly = parent.freezer_friendly;
+        dto.make_ahead_notes = parent.make_ahead_notes.clone();
+        Ok(dto)
     }
 
     /// Parse Claude's response text into a CreateRecipeDto

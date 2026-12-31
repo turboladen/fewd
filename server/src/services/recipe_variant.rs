@@ -229,7 +229,8 @@ impl std::fmt::Display for VariantError {
 ///
 /// The variant links to `parent` and is stored with [`VARIANT_SOURCE`]. It
 /// inherits the parent's description, notes, tags, times, servings, portion
-/// size, and icon unless `spec` overrides them. Nutrition is inherited only
+/// size, and icon unless `spec` overrides them, and always copies the
+/// parent's make-ahead facts. Nutrition is inherited only
 /// when there are no ingredient changes, since changed ingredients make the
 /// parent's figures wrong. `source_url` is never inherited, and favorite,
 /// rating, and planning history start fresh because `RecipeService::create`
@@ -306,6 +307,9 @@ pub fn build_variant_dto(
         tags,
         notes: spec.notes.or_else(|| parent.notes.clone()),
         icon: parent.icon.clone(),
+        keeps_days: parent.keeps_days,
+        freezer_friendly: parent.freezer_friendly,
+        make_ahead_notes: parent.make_ahead_notes.clone(),
     };
     drop_unusable_import_times(&mut dto);
     default_unusable_import_servings(&mut dto);
@@ -581,6 +585,9 @@ mod tests {
             tags: r#"["dinner","italian"]"#.into(),
             notes: Some("Family favorite".into()),
             icon: Some("🥔".into()),
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
             is_favorite: true,
             times_planned: 7,
             last_planned: Some(now),

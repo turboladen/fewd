@@ -50,6 +50,9 @@ fn recipe_dto(instructions: &str) -> CreateRecipeDto {
         tags: vec![],
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
     }
 }
 

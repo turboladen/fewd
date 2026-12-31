@@ -212,7 +212,6 @@ pub async fn adapt(
         &data.person_options,
         &data.user_instructions,
     );
-    let recipe_id = recipe.id.clone();
 
     // Set up SSE channels
     let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<SsePayload>(32);
@@ -252,7 +251,7 @@ pub async fn adapt(
                 )
                 .await;
 
-                match RecipeAdapter::parse_response(&response.text, &recipe_id) {
+                match RecipeAdapter::draft_from_response(&response.text, &recipe) {
                     Ok(adapted) => {
                         let value = serde_json::to_value(&adapted).unwrap_or_default();
                         let _ = sse_tx.send(SsePayload::Complete(value)).await;

@@ -20,6 +20,11 @@ pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// Trim `text`, turning an empty or whitespace-only value into `None`.
+pub fn trimmed_or_none(text: Option<String>) -> Option<String> {
+    text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 /// The key two people's names are compared by: trimmed and lowercased. An
 /// empty key means the name was blank.
 pub fn person_name_key(name: &str) -> String {

@@ -135,7 +135,7 @@ async fn post_rpc(app: &Router, bearer: &str, session_id: &str, body: &'static s
         .await
         .expect("rpc request");
     assert_eq!(resp.status(), StatusCode::OK, "rpc must 200");
-    let bytes = to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    let bytes = to_bytes(resp.into_body(), 128 * 1024).await.unwrap();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 

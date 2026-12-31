@@ -11,7 +11,7 @@ use crate::services::normalize::person_name_key;
 use crate::services::recipe_variant::{
     IngredientChange, IngredientMatch, InstructionChange, InstructionEdit, PrepFilter, VariantSpec,
 };
-use crate::services::service_error::whole_star_rating;
+use crate::services::service_error::{whole_star_rating, KEEPS_DAYS_RANGE};
 
 use super::common::{
     blank_to_none, format_date, ingredient_in, ingredient_out, nutrition_in, nutrition_out,
@@ -39,6 +39,22 @@ pub struct RecipeBrief {
     pub calories: Option<i32>,
     /// Protein in grams per serving, when the recipe records nutrition.
     pub protein_grams: Option<i32>,
+    /// Days the cooked dish keeps in the fridge, when the recipe records it.
+    pub keeps_days: Option<i32>,
+}
+
+/// What the recipe records about making it ahead. A field is `null` when
+/// the recipe states nothing about it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MakeAheadOut {
+    /// Days the cooked dish keeps in the fridge. 0 means it is best eaten
+    /// the day it is made.
+    pub keeps_days: Option<i32>,
+    /// Whether the dish freezes well.
+    pub freezer_friendly: Option<bool>,
+    /// Free-form make-ahead advice, such as "Freeze the sauce without the
+    /// cream".
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -65,6 +81,8 @@ pub struct RecipeFull {
     pub times_planned: i32,
     pub last_planned: Option<String>,
     pub rating: Option<f64>,
+    /// `null` when the recipe records none of the make-ahead facts.
+    pub make_ahead: Option<MakeAheadOut>,
 }
 
 /// Filters for the `search_recipes` MCP tool.
@@ -124,6 +142,12 @@ pub struct SearchRecipesParams {
     /// to mentally filter than missing hits).
     #[serde(default)]
     pub includes_ingredient_substrings: Option<Vec<String>>,
+    /// Minimum days the dish keeps in the fridge, from 0 to 365. Use it to
+    /// find food that can be made ahead. Recipes that record no
+    /// `keeps_days` are excluded, so a 0 matches every recipe that records
+    /// one.
+    #[serde(default)]
+    pub min_keeps_days: Option<i32>,
 }
 
 impl SearchRecipesParams {
@@ -134,6 +158,7 @@ impl SearchRecipesParams {
     // otherwise read as "no filter", though the caller sent one.
     pub fn validate(&self) -> Result<(), String> {
         self.validate_person_names().map_err(|e| e.to_string())?;
+        self.validate_min_keeps_days().map_err(|e| e.to_string())?;
         self.validate_has_filter().map_err(str::to_string)
     }
 
@@ -146,6 +171,16 @@ impl SearchRecipesParams {
         {
             Some(index) => Err(InputError::EmptyExcludedPerson(index + 1)),
             None => Ok(()),
+        }
+    }
+
+    /// Reject a `min_keeps_days` outside the range a recipe can store.
+    fn validate_min_keeps_days(&self) -> Result<(), InputError> {
+        match self.min_keeps_days {
+            Some(days) if !KEEPS_DAYS_RANGE.contains(&days) => {
+                Err(InputError::MinKeepsDaysOutOfRange(days))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -188,12 +223,13 @@ impl SearchRecipesParams {
             || self.min_rating.is_some()
             || self.is_favorite.is_some()
             || self.unplanned_since_days.is_some()
+            || self.min_keeps_days.is_some()
         {
             Ok(())
         } else {
             Err("search_recipes requires at least one filter \
                  (query, tags, max_total_time_minutes, min_rating, is_favorite, \
-                 unplanned_since_days, excludes_for_persons, or \
+                 unplanned_since_days, min_keeps_days, excludes_for_persons, or \
                  includes_ingredient_substrings). \
                  For an unfiltered shortlist call list_curated_recipes.")
         }
@@ -304,6 +340,20 @@ pub struct CreateRecipeInput {
     /// Optional emoji / icon character to display next to the recipe.
     #[serde(default)]
     pub icon: Option<String>,
+    /// Days the cooked dish keeps in the fridge, from 0 to 365. Record it
+    /// only when the source states it or the user confirms it; otherwise
+    /// leave it unset rather than guessing.
+    #[serde(default)]
+    pub keeps_days: Option<i32>,
+    /// Whether the dish freezes well. Record it only when the source states
+    /// it or the user confirms it; otherwise leave it unset.
+    #[serde(default)]
+    pub freezer_friendly: Option<bool>,
+    /// Make-ahead advice, such as which parts to prepare early or how to
+    /// store them. Record only what the source states or the user
+    /// confirms. A blank value is stored as unset.
+    #[serde(default)]
+    pub make_ahead_notes: Option<String>,
 }
 
 pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
@@ -334,7 +384,20 @@ pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
         is_favorite: recipe.is_favorite,
         calories: nutrition.as_ref().and_then(|n| n.calories),
         protein_grams: nutrition.as_ref().and_then(|n| n.protein_grams),
+        keeps_days: recipe.keeps_days,
     })
+}
+
+// Notes read through `blank_to_none`, so a stored blank is absent here as it
+// is for the other text fields.
+fn make_ahead_out(recipe: &recipe::Model) -> Option<MakeAheadOut> {
+    let out = MakeAheadOut {
+        keeps_days: recipe.keeps_days,
+        freezer_friendly: recipe.freezer_friendly,
+        notes: blank_to_none(recipe.make_ahead_notes.clone()),
+    };
+    (out.keeps_days.is_some() || out.freezer_friendly.is_some() || out.notes.is_some())
+        .then_some(out)
 }
 
 pub fn recipe_to_full(
@@ -380,6 +443,7 @@ pub fn recipe_to_full(
         times_planned: recipe.times_planned,
         last_planned: recipe.last_planned.map(format_date),
         rating: recipe.rating,
+        make_ahead: make_ahead_out(recipe),
     })
 }
 
@@ -460,8 +524,8 @@ pub struct UnrateRecipeInput {
 }
 
 /// Input for the `update_recipe` MCP tool. Omit a field to leave it
-/// unchanged. Null clears `description`, `notes`, `icon`, `portion_size`, and
-/// each time, so never send null to mean "keep it".
+/// unchanged. Null clears `description`, `notes`, `icon`, `portion_size`, the
+/// make-ahead fields, and each time, so never send null to mean "keep it".
 //
 // The clearable fields take `crate::dto::nullable`, the helper HTTP PUT uses,
 // so absent, null, and a value stay three distinct states. schemars renders
@@ -558,6 +622,20 @@ pub struct UpdateRecipeInput {
     /// clear it. A blank value is rejected.
     #[serde(default, deserialize_with = "crate::dto::nullable")]
     pub icon: Option<Option<String>>,
+    /// Days the cooked dish keeps in the fridge, from 0 to 365. Send null to
+    /// clear it. Record it only when the source states it or the user
+    /// confirms it.
+    #[serde(default, deserialize_with = "crate::dto::nullable")]
+    pub keeps_days: Option<Option<i32>>,
+    /// Whether the dish freezes well. Send null to clear it. Record it only
+    /// when the source states it or the user confirms it.
+    #[serde(default, deserialize_with = "crate::dto::nullable")]
+    pub freezer_friendly: Option<Option<bool>>,
+    /// Replaces the make-ahead notes. Send null to clear them. A blank
+    /// value is rejected. Record only what the source states or the user
+    /// confirms.
+    #[serde(default, deserialize_with = "crate::dto::nullable")]
+    pub make_ahead_notes: Option<Option<String>>,
 }
 
 // Number each ingredient from 1, so a blank name is reported by position.
@@ -607,6 +685,9 @@ pub fn create_recipe_input_to_dto(
         tags: input.tags,
         notes: blank_to_none(input.notes),
         icon: blank_to_none(input.icon),
+        keeps_days: input.keeps_days,
+        freezer_friendly: input.freezer_friendly,
+        make_ahead_notes: blank_to_none(input.make_ahead_notes),
     })
 }
 
@@ -867,6 +948,7 @@ pub fn update_recipe_input_to_dto(input: UpdateRecipeInput) -> Result<UpdateReci
         ("description", &input.description),
         ("notes", &input.notes),
         ("icon", &input.icon),
+        ("make_ahead_notes", &input.make_ahead_notes),
     ] {
         if value
             .as_ref()
@@ -897,6 +979,9 @@ pub fn update_recipe_input_to_dto(input: UpdateRecipeInput) -> Result<UpdateReci
         tags: input.tags,
         notes: input.notes,
         icon: input.icon,
+        keeps_days: input.keeps_days,
+        freezer_friendly: input.freezer_friendly,
+        make_ahead_notes: input.make_ahead_notes,
         // Owned by fewd-3w3 (favorite_recipe) and fewd-no0 (rate_recipe).
         is_favorite: None,
         rating: None,
@@ -928,6 +1013,9 @@ pub fn favorite_recipe_input_to_dto(input: FavoriteRecipeInput) -> UpdateRecipeD
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: Some(input.is_favorite),
         rating: None,
     }
@@ -963,6 +1051,9 @@ pub fn rate_recipe_input_to_dto(input: RateRecipeInput) -> Result<UpdateRecipeDt
         tags: None,
         notes: None,
         icon: None,
+        keeps_days: None,
+        freezer_friendly: None,
+        make_ahead_notes: None,
         is_favorite: None,
         rating: Some(Some(rounded)),
     })
@@ -1217,6 +1308,9 @@ mod tests {
             tags: vec![],
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         }
     }
 

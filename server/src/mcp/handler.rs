@@ -120,7 +120,7 @@ impl FewdMcp {
 
     #[tool(
         name = "search_recipes",
-        description = "Find specific recipes when the user names an ingredient, tag, time constraint, rating, or person preference — call BEFORE `create_meal` (to find a slug to schedule) or `create_recipe` (to avoid creating a near-duplicate). Returns brief rows; call `get_recipe` with a slug for full details. At least one filter is required and filters AND together; for an unfiltered shortlist call `list_curated_recipes`. Use `includes_ingredient_substrings` for 'what can I make with spam?' and `excludes_for_persons` to skip what family members dislike; an unknown person name returns an error pointing at `list_people`. To plan around dietary goals, read each person's `dietary_goals` (via `get_family_overview` or `list_people`), map them to tags with `list_diet_tags`, then search once per diet constraint, since multiple `tags` narrow hard. Example: {\"tags\":[\"dinner\"],\"includes_ingredient_substrings\":[\"spam\"]}",
+        description = "Find specific recipes when the user names an ingredient, tag, time constraint, rating, how long it keeps, or person preference — call BEFORE `create_meal` (to find a slug to schedule) or `create_recipe` (to avoid creating a near-duplicate). Returns brief rows; call `get_recipe` with a slug for full details. At least one filter is required and filters AND together; for an unfiltered shortlist call `list_curated_recipes`. Use `includes_ingredient_substrings` for 'what can I make with spam?' and `excludes_for_persons` to skip what family members dislike; an unknown person name returns an error pointing at `list_people`. To plan around dietary goals, read each person's `dietary_goals` (via `get_family_overview` or `list_people`), map them to tags with `list_diet_tags`, then search once per diet constraint, since multiple `tags` narrow hard. Example: {\"tags\":[\"dinner\"],\"includes_ingredient_substrings\":[\"spam\"]}",
         input_schema = rmcp::handler::server::common::schema_for_type::<SearchRecipesParams>()
     )]
     async fn search_recipes(
@@ -153,16 +153,15 @@ impl FewdMcp {
             unplanned_since_days: params.unplanned_since_days,
             excluded_ingredient_substrings,
             included_ingredient_substrings: params.normalized_included_substrings(),
+            min_keeps_days: params.min_keeps_days,
         };
 
         let recipes = RecipeService::search_filtered(&self.db, filters)
             .await
             .map_err(db_error)?;
-        if let Some(err) = enforce_list_cap(
-            "search_recipes",
-            recipes.len(),
-            "Add another filter (tags, max_total_time_minutes, min_rating, is_favorite, unplanned_since_days) or tighten the existing query to narrow the result set.",
-        ) {
+        if let Some(err) =
+            enforce_list_cap("search_recipes", recipes.len(), SEARCH_RECIPES_NARROW_HINT)
+        {
             return Ok(err);
         }
         let out = recipes
@@ -614,7 +613,7 @@ impl FewdMcp {
 
     #[tool(
         name = "update_recipe",
-        description = "Revise an existing recipe when the user corrects or improves one already in the catalog — call `search_recipes` or `get_recipe` FIRST for the `slug` and current values (use `create_recipe` when the dish isn't in the catalog, or `adapt_recipe` to save a changed copy and keep the original). Returns the full updated recipe. Only the fields you send are written, except that a new `servings` sent without `ingredients` rescales the stored ingredients. Omitted fields are otherwise unchanged. Null clears `description`, `notes`, `icon`, `portion_size`, or a time, and changes nothing elsewhere. Blank `instructions`, `description`, `notes`, or `icon` is rejected. List and structured fields REPLACE the stored value whole: a partial `ingredients` array deletes the ingredients you left out. An invalid field rejects the whole call and writes nothing. Not writable here: `is_favorite` (call `favorite_recipe`), `rating` (call `rate_recipe`, or `unrate_recipe` to clear it), `source`, `source_url`, the parent recipe, and the slug. Example: {\"slug\":\"beef-taco-bowls\",\"notes\":\"double the chili powder\"}",
+        description = "Revise an existing recipe when the user corrects or improves one already in the catalog — call `search_recipes` or `get_recipe` FIRST for the `slug` and current values (use `create_recipe` when the dish isn't in the catalog, or `adapt_recipe` to save a changed copy and keep the original). Returns the full updated recipe. Only the fields you send are written, except that a new `servings` sent without `ingredients` rescales the stored ingredients. Omitted fields are otherwise unchanged. Null clears `description`, `notes`, `icon`, `portion_size`, a make-ahead field, or a time. Blank `instructions`, `description`, `notes`, or `icon` is rejected. List and structured fields REPLACE the stored value whole: a partial `ingredients` array deletes the ingredients you left out. An invalid field rejects the whole call and writes nothing. Not writable here: `is_favorite` (call `favorite_recipe`), `rating` (call `rate_recipe`, or `unrate_recipe` to clear it), `source`, `source_url`, the parent recipe, and the slug. Example: {\"slug\":\"beef-taco-bowls\",\"notes\":\"double the chili powder\"}",
         input_schema = rmcp::handler::server::common::schema_for_type::<UpdateRecipeInput>()
     )]
     async fn update_recipe(
@@ -1164,6 +1163,9 @@ fn internal_error(detail: String) -> McpError {
 fn tool_user_error(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
+
+/// The narrowing hint `search_recipes` returns when a result set exceeds the cap.
+const SEARCH_RECIPES_NARROW_HINT: &str = "Add another filter (tags, max_total_time_minutes, min_rating, is_favorite, unplanned_since_days, min_keeps_days) or tighten the existing query to narrow the result set.";
 
 /// Reject a list-returning tool call when the pre-conversion row count
 /// exceeds [`MAX_LIST_RESULTS`]. Returns `Some(CallToolResult)` to
@@ -2526,6 +2528,9 @@ mod tests {
             tags: vec![],
             notes: None,
             icon: None,
+            keeps_days: None,
+            freezer_friendly: None,
+            make_ahead_notes: None,
         }
     }
 
@@ -3709,6 +3714,282 @@ mod tests {
         assert_recipe_unchanged_except(&seeded, &after, &["total_time", "total_minutes"]);
     }
 
+    // Create a recipe through the tool, merging `extra` over a minimal valid
+    // payload, and return the tool's JSON body.
+    async fn create_with(mcp: &FewdMcp, name: &str, extra: serde_json::Value) -> serde_json::Value {
+        let mut args = serde_json::json!({
+            "name": name,
+            "source": "manual",
+            "servings": 4,
+            "instructions": "Mix and cook",
+            "ingredients": []
+        });
+        for (key, value) in extra.as_object().expect("extra is an object") {
+            args[key] = value.clone();
+        }
+        let input: CreateRecipeInput = serde_json::from_value(args).expect("valid input");
+        let result = mcp
+            .create_recipe(LenientParameters::for_test(input))
+            .await
+            .expect("create_recipe returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        tool_result_json(&result)
+    }
+
+    #[tokio::test]
+    async fn create_recipe_saves_make_ahead_and_get_recipe_returns_it() {
+        let mcp = setup_test_mcp().await;
+        let created = create_with(
+            &mcp,
+            "Chili",
+            serde_json::json!({
+                "keeps_days": 4,
+                "freezer_friendly": true,
+                "make_ahead_notes": "  Freeze without the sour cream.  "
+            }),
+        )
+        .await;
+        let expected = serde_json::json!({
+            "keeps_days": 4,
+            "freezer_friendly": true,
+            "notes": "Freeze without the sour cream."
+        });
+        assert_eq!(created["make_ahead"], expected);
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.keeps_days, Some(4));
+        assert_eq!(stored.freezer_friendly, Some(true));
+        assert_eq!(
+            stored.make_ahead_notes.as_deref(),
+            Some("Freeze without the sour cream.")
+        );
+
+        let fetched = mcp
+            .get_recipe(LenientParameters::for_test(GetRecipeParams {
+                slug: "chili".into(),
+            }))
+            .await
+            .expect("get_recipe returns Ok");
+        assert_eq!(tool_result_json(&fetched)["make_ahead"], expected);
+    }
+
+    #[tokio::test]
+    async fn create_recipe_without_make_ahead_facts_reports_none() {
+        let mcp = setup_test_mcp().await;
+        let created = create_with(&mcp, "Plain", serde_json::json!({})).await;
+        assert_eq!(created["make_ahead"], serde_json::Value::Null);
+
+        let stored = reload_recipe(&mcp, "plain").await;
+        assert_eq!(stored.keeps_days, None);
+        assert_eq!(stored.freezer_friendly, None);
+        assert_eq!(stored.make_ahead_notes, None);
+    }
+
+    #[tokio::test]
+    async fn create_recipe_with_keeps_days_out_of_range_creates_nothing() {
+        let mcp = setup_test_mcp().await;
+        let input: CreateRecipeInput = serde_json::from_value(serde_json::json!({
+            "name": "Forever", "source": "manual", "servings": 4,
+            "instructions": "Mix", "ingredients": [], "keeps_days": 366
+        }))
+        .expect("valid input");
+        let result = mcp.create_recipe(LenientParameters::for_test(input)).await;
+        assert_tool_user_error(result, &["keeps_days", "0", "365", "366"]);
+        let found = RecipeService::get_by_slug(&mcp.db, "forever".into())
+            .await
+            .expect("query");
+        assert!(found.is_none());
+    }
+
+    #[tokio::test]
+    async fn update_recipe_sets_make_ahead_facts() {
+        let mcp = setup_test_mcp().await;
+        create_with(&mcp, "Chili", serde_json::json!({})).await;
+
+        let result = update_with(
+            &mcp,
+            serde_json::json!({
+                "slug": "chili",
+                "keeps_days": 3,
+                "freezer_friendly": false,
+                "make_ahead_notes": "Better the next day."
+            }),
+        )
+        .await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            tool_result_json(&result)["make_ahead"],
+            serde_json::json!({
+                "keeps_days": 3, "freezer_friendly": false, "notes": "Better the next day."
+            })
+        );
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.keeps_days, Some(3));
+        assert_eq!(stored.freezer_friendly, Some(false));
+        assert_eq!(
+            stored.make_ahead_notes.as_deref(),
+            Some("Better the next day.")
+        );
+    }
+
+    #[tokio::test]
+    async fn update_recipe_null_clears_keeps_days() {
+        let mcp = setup_test_mcp().await;
+        create_with(
+            &mcp,
+            "Chili",
+            serde_json::json!({
+                "keeps_days": 4, "freezer_friendly": true, "make_ahead_notes": "Freezes well."
+            }),
+        )
+        .await;
+
+        let result = update_with(
+            &mcp,
+            serde_json::json!({"slug": "chili", "keeps_days": null}),
+        )
+        .await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            tool_result_json(&result)["make_ahead"],
+            serde_json::json!({
+                "keeps_days": null, "freezer_friendly": true, "notes": "Freezes well."
+            })
+        );
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.keeps_days, None);
+        assert_eq!(stored.freezer_friendly, Some(true));
+        assert_eq!(stored.make_ahead_notes.as_deref(), Some("Freezes well."));
+    }
+
+    #[tokio::test]
+    async fn update_recipe_null_clears_freezer_friendly_and_notes() {
+        let mcp = setup_test_mcp().await;
+        create_with(
+            &mcp,
+            "Chili",
+            serde_json::json!({
+                "keeps_days": 4, "freezer_friendly": true, "make_ahead_notes": "Freezes well."
+            }),
+        )
+        .await;
+
+        let result = update_with(
+            &mcp,
+            serde_json::json!({
+                "slug": "chili", "freezer_friendly": null, "make_ahead_notes": null
+            }),
+        )
+        .await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            tool_result_json(&result)["make_ahead"],
+            serde_json::json!({"keeps_days": 4, "freezer_friendly": null, "notes": null})
+        );
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.keeps_days, Some(4));
+        assert_eq!(stored.freezer_friendly, None);
+        assert_eq!(stored.make_ahead_notes, None);
+    }
+
+    #[tokio::test]
+    async fn update_recipe_omitting_make_ahead_fields_leaves_them() {
+        let mcp = setup_test_mcp().await;
+        create_with(
+            &mcp,
+            "Chili",
+            serde_json::json!({"keeps_days": 4, "freezer_friendly": true}),
+        )
+        .await;
+
+        let result = update_with(&mcp, serde_json::json!({"slug": "chili", "servings": 6})).await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.keeps_days, Some(4));
+        assert_eq!(stored.freezer_friendly, Some(true));
+    }
+
+    #[tokio::test]
+    async fn update_recipe_blank_make_ahead_notes_is_a_tool_error_and_writes_nothing() {
+        let mcp = setup_test_mcp().await;
+        create_with(
+            &mcp,
+            "Chili",
+            serde_json::json!({"make_ahead_notes": "Freezes well."}),
+        )
+        .await;
+
+        let result = update_with(
+            &mcp,
+            serde_json::json!({"slug": "chili", "make_ahead_notes": "  "}),
+        )
+        .await;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let body = serde_json::to_string(&result).expect("serializes");
+        assert!(body.contains("make_ahead_notes"), "{body}");
+        assert!(body.contains("null"), "{body}");
+
+        let stored = reload_recipe(&mcp, "chili").await;
+        assert_eq!(stored.make_ahead_notes.as_deref(), Some("Freezes well."));
+    }
+
+    #[tokio::test]
+    async fn update_recipe_with_keeps_days_out_of_range_writes_nothing() {
+        let mcp = setup_test_mcp().await;
+        create_with(&mcp, "Chili", serde_json::json!({"keeps_days": 4})).await;
+
+        let result =
+            update_with(&mcp, serde_json::json!({"slug": "chili", "keeps_days": -1})).await;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let body = serde_json::to_string(&result).expect("serializes");
+        assert!(body.contains("keeps_days"), "{body}");
+
+        assert_eq!(reload_recipe(&mcp, "chili").await.keeps_days, Some(4));
+    }
+
+    #[tokio::test]
+    async fn search_recipes_accepts_min_keeps_days_alone() {
+        let mcp = setup_test_mcp().await;
+        create_with(&mcp, "Stew", serde_json::json!({"keeps_days": 5})).await;
+        create_with(&mcp, "Salad", serde_json::json!({"keeps_days": 1})).await;
+        create_with(&mcp, "Toast", serde_json::json!({})).await;
+
+        let result = mcp
+            .search_recipes(LenientParameters::for_test(SearchRecipesParams {
+                min_keeps_days: Some(3),
+                ..Default::default()
+            }))
+            .await
+            .expect("search_recipes returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let rows = tool_result_json(&result);
+        let rows = rows.as_array().expect("an array of briefs");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["slug"], "stew");
+        assert_eq!(rows[0]["keeps_days"], 5);
+    }
+
+    #[tokio::test]
+    async fn search_recipes_min_keeps_days_out_of_range_is_a_tool_error() {
+        let mcp = setup_test_mcp().await;
+        create_with(&mcp, "Stew", serde_json::json!({"keeps_days": 5})).await;
+        for value in [-1, 366] {
+            let result = mcp
+                .search_recipes(LenientParameters::for_test(SearchRecipesParams {
+                    min_keeps_days: Some(value),
+                    ..Default::default()
+                }))
+                .await;
+            let text = serde_json::to_string(&result).unwrap_or_default();
+            assert!(!text.contains("requires at least one filter"), "{text}");
+            assert_tool_user_error(result, &["min_keeps_days", "0", "365", &value.to_string()]);
+        }
+    }
+
     #[test]
     fn update_recipe_time_sent_as_a_string_is_rejected() {
         let args = args_with(&[
@@ -4531,6 +4812,23 @@ mod tests {
             serialized.contains("Add another filter"),
             "must surface the narrowing hint: {serialized}"
         );
+    }
+
+    #[test]
+    fn search_recipes_cap_hint_names_every_narrowing_filter() {
+        for filter in [
+            "tags",
+            "max_total_time_minutes",
+            "min_rating",
+            "is_favorite",
+            "unplanned_since_days",
+            "min_keeps_days",
+        ] {
+            assert!(
+                SEARCH_RECIPES_NARROW_HINT.contains(filter),
+                "hint must name `{filter}`: {SEARCH_RECIPES_NARROW_HINT}"
+            );
+        }
     }
 
     #[tokio::test]
