@@ -12,10 +12,13 @@ use crate::services::service_error::ValidationError;
 /// recipe slug that doesn't exist. The tool handler routes this through
 /// `tool_user_error` so the Display string reaches the LLM as actionable
 /// retry guidance pointing at the relevant discovery tool.
+// Each variant names the kind of reference that failed to resolve.
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug)]
 pub enum ResolveError {
     UnknownPerson(String),
     UnknownRecipe(String),
+    UnknownMeal(String),
 }
 
 impl std::fmt::Display for ResolveError {
@@ -24,6 +27,10 @@ impl std::fmt::Display for ResolveError {
             Self::UnknownPerson(name) => write!(
                 f,
                 "no active family member named '{name}'. Call list_people to see valid names."
+            ),
+            Self::UnknownMeal(id) => write!(
+                f,
+                "No meal has id \"{id}\". Call list_meals for the date range to see valid ids."
             ),
             Self::UnknownRecipe(slug) => write!(
                 f,

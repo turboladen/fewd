@@ -34,11 +34,12 @@ use super::schemas::{
     adapt_recipe_input_to_spec, create_meal_input_to_dto, create_recipe_input_to_dto,
     diet_tags_payload, favorite_recipe_input_to_dto, meal_to_brief, person_to_prefs,
     rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full, render_diet_tags_markdown,
-    render_family_overview, shopping_item_from_dto, update_person_input_to_dto,
-    update_recipe_input_to_dto, AdaptRecipeInput, CreateMealError, CreateMealInput,
-    CreateRecipeInput, DateRangeParams, EmptyParams, FavoriteRecipeInput, GetRecipeParams,
-    PrintableInput, RateRecipeInput, ReadRecipePageInput, RecipePageOut, SearchRecipesParams,
-    UnrateRecipeInput, UpdatePersonInput, UpdateRecipeInput,
+    render_family_overview, shopping_item_from_dto, update_meal_input_to_dto,
+    update_person_input_to_dto, update_recipe_input_to_dto, AdaptRecipeInput, CreateMealError,
+    CreateMealInput, CreateRecipeInput, DateRangeParams, DeleteMealInput, EmptyParams,
+    FavoriteRecipeInput, GetRecipeParams, PrintableInput, RateRecipeInput, ReadRecipePageInput,
+    RecipePageOut, SearchRecipesParams, UnrateRecipeInput, UpdateMealInput, UpdatePersonInput,
+    UpdateRecipeInput,
 };
 use super::AuthenticatedPerson;
 
@@ -802,6 +803,71 @@ impl FewdMcp {
         let brief = meal_to_brief(&created, &lookups).map_err(internal_error)?;
         tool_json_result(&brief)
     }
+
+    #[tool(
+        name = "update_meal",
+        description = "Revise a planned meal when the user changes its date, slot, or who eats what — call `list_meals` FIRST for the meal's `id` (and `search_recipes` / `get_recipe` for any new recipe slug). Omitted fields are unchanged. Changing `meal_type` moves a meal in its default slot to the new type's slot. `servings` REPLACES the whole list, so send every serving the meal should keep, not just the changed one. An unknown `id`, person name, or recipe slug returns an error pointing at the tool that lists valid values. Returns the updated meal with slugs/names resolved. Example: {\"id\":\"0b0c1d52-7a3e-4f0e-9d1b-2f6f1d7a9c10\",\"date\":\"2026-05-26\",\"servings\":[{\"kind\":\"recipe\",\"person_name\":\"Steve\",\"recipe_slug\":\"beef-taco-bowls\",\"servings_count\":1.0}]}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<UpdateMealInput>()
+    )]
+    async fn update_meal(
+        &self,
+        input: LenientParameters<UpdateMealInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("update_meal") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let Some(stored) = MealService::get_by_id(&self.db, input.id.clone())
+            .await
+            .map_err(db_error)?
+        else {
+            return Ok(tool_user_error(
+                ResolveError::UnknownMeal(input.id).to_string(),
+            ));
+        };
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let (id, dto) = match update_meal_input_to_dto(input, &stored, &lookups) {
+            Ok(v) => v,
+            Err(CreateMealError::Input(e)) => return Ok(tool_user_error(e.to_string())),
+            Err(CreateMealError::Resolve(e)) => return Ok(tool_user_error(e.to_string())),
+        };
+        let updated = match MealService::update(&self.db, id, dto).await {
+            Ok(meal) => meal,
+            Err(e) => return service_error(e),
+        };
+        let brief = meal_to_brief(&updated, &lookups).map_err(internal_error)?;
+        tool_json_result(&brief)
+    }
+    #[tool(
+        name = "delete_meal",
+        description = "Remove a planned meal when the user cancels it — call `list_meals` FIRST for the meal's `id`. Deletion is permanent. An unknown `id` returns an error pointing at `list_meals`. Returns `{\"deleted\": <the meal as it was>}` so the caller can confirm what went away. Example: {\"id\":\"0b0c1d52-7a3e-4f0e-9d1b-2f6f1d7a9c10\"}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<DeleteMealInput>()
+    )]
+    async fn delete_meal(
+        &self,
+        input: LenientParameters<DeleteMealInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("delete_meal") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let Some(meal) = MealService::get_by_id(&self.db, input.id.clone())
+            .await
+            .map_err(db_error)?
+        else {
+            return Ok(tool_user_error(
+                ResolveError::UnknownMeal(input.id).to_string(),
+            ));
+        };
+        // The brief is built before the delete so the response can still
+        // resolve the meal's recipe and person names.
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let brief = meal_to_brief(&meal, &lookups).map_err(internal_error)?;
+        MealService::delete(&self.db, input.id)
+            .await
+            .map_err(db_error)?;
+        tool_json_result(&serde_json::json!({ "deleted": brief }))
+    }
 }
 
 #[tool_handler]
@@ -832,7 +898,9 @@ impl ServerHandler for FewdMcp {
                  (3) CHECK existing schedule — `list_meals` over the target date range \
                  to see what's already booked and avoid duplicates. \
                  (4) SCHEDULE meals — `create_meal` per date+slot, assigning family \
-                 members by name to recipes by slug (or ad-hoc items). \
+                 members by name to recipes by slug (or ad-hoc items); \
+                 `update_meal` revises a scheduled meal by the `id` `list_meals` \
+                 returns, and `delete_meal` removes one that was cancelled. \
                  (5) SHOP — `get_shopping_list` over the date range produces the \
                  consolidated grocery list. \
                  (6) PRINT — `get_meal_planner_printable` is the finishing step \
@@ -1943,6 +2011,333 @@ mod tests {
         .expect("read meals back")
         .len();
         (result, stored)
+    }
+
+    // Seed a one-person dinner on 2026-03-02 for `person` eating `recipe_slug`,
+    // and return the stored meal.
+    async fn seed_meal(
+        mcp: &FewdMcp,
+        person: &str,
+        recipe_slug: &str,
+    ) -> crate::entities::meal::Model {
+        let input: CreateMealInput = serde_json::from_value(serde_json::json!({
+            "date": "2026-03-02",
+            "meal_type": "Dinner",
+            "servings": [{
+                "kind": "recipe",
+                "person_name": person,
+                "recipe_slug": recipe_slug,
+                "servings_count": 1.0
+            }]
+        }))
+        .expect("CreateMealInput JSON shape");
+        let result = mcp
+            .create_meal(LenientParameters::for_test(input))
+            .await
+            .expect("create_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "seed meal: {result:?}");
+        let brief = tool_result_json(&result);
+        MealService::get_by_id(&mcp.db, brief["id"].as_str().expect("id").to_string())
+            .await
+            .expect("read meal")
+            .expect("meal exists")
+    }
+
+    async fn update_meal_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        let obj = args.as_object().expect("object args").clone();
+        mcp.update_meal(LenientParameters::<UpdateMealInput>::extract(Some(obj)))
+            .await
+    }
+
+    #[tokio::test]
+    async fn update_meal_replaces_servings_and_returns_the_stored_row() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let b = seed_recipe(&mcp, "Recipe Beta").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({
+                "id": meal.id,
+                "servings": [{
+                    "kind": "recipe",
+                    "person_name": "Alice",
+                    "recipe_slug": b.slug,
+                    "servings_count": 2.0
+                }]
+            }),
+        )
+        .await
+        .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["servings"].as_array().expect("servings").len(), 1);
+        assert_eq!(returned["servings"][0]["recipe_name"], "Recipe Beta");
+
+        let stored = MealService::get_by_id(&mcp.db, meal.id.clone())
+            .await
+            .expect("read")
+            .expect("exists");
+        let stored_servings: Vec<crate::dto::PersonServingDto> =
+            serde_json::from_str(&stored.servings).expect("stored servings parse");
+        assert_eq!(stored_servings.len(), 1);
+        match &stored_servings[0] {
+            crate::dto::PersonServingDto::Recipe {
+                recipe_id,
+                servings_count,
+                ..
+            } => {
+                assert_eq!(recipe_id, &b.id);
+                assert_eq!(*servings_count, 2.0);
+            }
+            other => panic!("expected a recipe serving, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn update_meal_leaves_omitted_fields_unchanged() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({"id": meal.id, "date": "2026-03-03"}),
+        )
+        .await
+        .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["date"], "2026-03-03");
+        assert_eq!(returned["meal_type"], "Dinner");
+        assert_eq!(returned["order_index"], 2);
+        assert_eq!(returned["servings"][0]["recipe_slug"], a.slug.as_str());
+
+        let stored = MealService::get_by_id(&mcp.db, meal.id.clone())
+            .await
+            .expect("read")
+            .expect("exists");
+        assert_eq!(stored.date.format("%Y-%m-%d").to_string(), "2026-03-03");
+        assert_eq!(stored.meal_type, meal.meal_type);
+        assert_eq!(stored.order_index, meal.order_index);
+        assert_eq!(stored.servings, meal.servings);
+    }
+
+    // Seed a Dinner for Alice with an explicit `order_index` and return it.
+    async fn seed_meal_at(
+        mcp: &FewdMcp,
+        recipe_slug: &str,
+        order_index: i32,
+    ) -> crate::entities::meal::Model {
+        let input: CreateMealInput = serde_json::from_value(serde_json::json!({
+            "date": "2026-03-02",
+            "meal_type": "Dinner",
+            "order_index": order_index,
+            "servings": [{
+                "kind": "recipe",
+                "person_name": "Alice",
+                "recipe_slug": recipe_slug,
+                "servings_count": 1.0
+            }]
+        }))
+        .expect("CreateMealInput JSON shape");
+        let result = mcp
+            .create_meal(LenientParameters::for_test(input))
+            .await
+            .expect("create_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "seed meal: {result:?}");
+        let brief = tool_result_json(&result);
+        MealService::get_by_id(&mcp.db, brief["id"].as_str().expect("id").to_string())
+            .await
+            .expect("read meal")
+            .expect("meal exists")
+    }
+
+    // Update `meal_id` with `args` (the id is added) and assert the returned
+    // brief and the stored row both carry `meal_type` and `order_index`.
+    async fn assert_update_slot(
+        mcp: &FewdMcp,
+        meal_id: &str,
+        mut args: serde_json::Value,
+        meal_type: &str,
+        order_index: i32,
+    ) {
+        args["id"] = serde_json::json!(meal_id);
+        let result = update_meal_with(mcp, args)
+            .await
+            .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["meal_type"], meal_type);
+        assert_eq!(returned["order_index"], order_index);
+
+        let stored = MealService::get_by_id(&mcp.db, meal_id.to_string())
+            .await
+            .expect("read")
+            .expect("exists");
+        assert_eq!(stored.meal_type.to_string(), meal_type);
+        assert_eq!(stored.order_index, order_index);
+    }
+
+    #[tokio::test]
+    async fn update_meal_type_change_moves_a_default_slot_meal_to_the_new_slot() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        assert_eq!(meal.order_index, 2);
+        assert_update_slot(
+            &mcp,
+            &meal.id,
+            serde_json::json!({"meal_type": "lunch"}),
+            "Lunch",
+            1,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn update_meal_type_change_to_snack_moves_to_index_3() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        assert_update_slot(
+            &mcp,
+            &meal.id,
+            serde_json::json!({"meal_type": "snack"}),
+            "Snack",
+            3,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn update_meal_type_change_keeps_a_custom_slot() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal_at(&mcp, &a.slug, 5).await;
+        assert_update_slot(
+            &mcp,
+            &meal.id,
+            serde_json::json!({"meal_type": "lunch"}),
+            "Lunch",
+            5,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn update_meal_type_change_respects_an_explicit_order_index() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        assert_update_slot(
+            &mcp,
+            &meal.id,
+            serde_json::json!({"meal_type": "lunch", "order_index": 7}),
+            "Lunch",
+            7,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn update_meal_same_type_leaves_the_index_alone() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        assert_update_slot(
+            &mcp,
+            &meal.id,
+            serde_json::json!({"meal_type": "dinner"}),
+            "Dinner",
+            2,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn update_meal_unknown_id_returns_tool_level_error() {
+        let mcp = setup_test_mcp().await;
+        let result = update_meal_with(&mcp, serde_json::json!({"id": "no-such-meal"})).await;
+        assert_tool_user_error(result, &["no-such-meal", "list_meals"]);
+    }
+
+    #[tokio::test]
+    async fn update_meal_unknown_recipe_slug_returns_tool_level_error() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({
+                "id": meal.id,
+                "servings": [{
+                    "kind": "recipe",
+                    "person_name": "Alice",
+                    "recipe_slug": "ghost-recipe"
+                }]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["ghost-recipe", "search_recipes"]);
+    }
+
+    #[tokio::test]
+    async fn delete_meal_removes_the_row_and_returns_it() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+
+        let result = mcp
+            .delete_meal(LenientParameters::<DeleteMealInput>::extract(Some(
+                serde_json::json!({"id": meal.id})
+                    .as_object()
+                    .expect("object args")
+                    .clone(),
+            )))
+            .await
+            .expect("delete_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        let deleted = &returned["deleted"];
+        assert_eq!(deleted["id"], meal.id.as_str());
+        assert_eq!(deleted["date"], "2026-03-02");
+        assert_eq!(deleted["meal_type"], "Dinner");
+        assert_eq!(deleted["order_index"], meal.order_index);
+        assert_eq!(deleted["servings"].as_array().expect("servings").len(), 1);
+        assert_eq!(deleted["servings"][0]["recipe_slug"], a.slug.as_str());
+
+        let stored = MealService::get_by_id(&mcp.db, meal.id.clone())
+            .await
+            .expect("read");
+        assert!(stored.is_none(), "meal must be gone: {stored:?}");
+    }
+
+    #[tokio::test]
+    async fn delete_meal_unknown_id_returns_tool_level_error() {
+        let mcp = setup_test_mcp().await;
+        let result = mcp
+            .delete_meal(LenientParameters::<DeleteMealInput>::extract(Some(
+                serde_json::json!({"id": "no-such-meal"})
+                    .as_object()
+                    .expect("object args")
+                    .clone(),
+            )))
+            .await;
+        assert_tool_user_error(result, &["no-such-meal", "list_meals"]);
     }
 
     #[tokio::test]
@@ -3831,6 +4226,7 @@ mod tests {
             "Clear",     // unrate_recipe
             "Import",    // read_recipe_page
             "Schedule",  // create_meal
+            "Remove",    // delete_meal
             "Adapt",     // adapt_recipe
         ];
 
@@ -4112,6 +4508,10 @@ mod tests {
 
         serde_json::from_str::<CreateMealInput>(&example("create_meal"))
             .expect("create_meal embedded example must deserialize into CreateMealInput");
+        serde_json::from_str::<DeleteMealInput>(&example("delete_meal"))
+            .expect("delete_meal embedded example must deserialize into DeleteMealInput");
+        serde_json::from_str::<UpdateMealInput>(&example("update_meal"))
+            .expect("update_meal embedded example must deserialize into UpdateMealInput");
         serde_json::from_str::<SearchRecipesParams>(&example("search_recipes"))
             .expect("search_recipes embedded example must deserialize into SearchRecipesParams");
         serde_json::from_str::<CreateRecipeInput>(&example("create_recipe"))

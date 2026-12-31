@@ -54,7 +54,10 @@ mod shopping;
 pub(super) use common::{DateRangeParams, EmptyParams, GetRecipeParams};
 pub(super) use diet_tags::{diet_tags_payload, render_diet_tags_markdown};
 pub(super) use errors::CreateMealError;
-pub(super) use meals::{create_meal_input_to_dto, meal_to_brief, CreateMealInput};
+pub(super) use meals::{
+    create_meal_input_to_dto, meal_to_brief, update_meal_input_to_dto, CreateMealInput,
+    DeleteMealInput, UpdateMealInput,
+};
 pub(super) use people::{
     person_to_prefs, render_family_overview, update_person_input_to_dto, UpdatePersonInput,
 };
