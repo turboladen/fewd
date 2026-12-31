@@ -11,6 +11,8 @@ import { TemplateManager } from './components/TemplateManager'
 import { ToastProvider } from './components/Toast'
 import { ChromeProvider } from './contexts/ChromeContext'
 import { DrinkRecipeDetailPage } from './routes/DrinkRecipeDetailPage'
+import { MealDetailPage } from './routes/MealDetailPage'
+import { PrepSessionPage } from './routes/PrepSessionPage'
 import { RecipeDetailPage } from './routes/RecipeDetailPage'
 import { RootLayout } from './routes/RootLayout'
 
@@ -34,6 +36,8 @@ const router = createBrowserRouter([
       { path: 'meals/planner', element: <MealPlanner /> },
       { path: 'meals/templates', element: <TemplateManager /> },
       { path: 'meals/shopping', element: <ShoppingList /> },
+      { path: 'meals/:id', element: <MealDetailPage /> },
+      { path: 'prep/:id', element: <PrepSessionPage /> },
       { path: 'recipes', element: <RecipeManager /> },
       { path: 'recipes/:id', element: <RecipeDetailPage /> },
       { path: 'cocktails', element: <Navigate to='/cocktails/suggest' replace /> },

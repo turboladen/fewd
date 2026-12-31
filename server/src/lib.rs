@@ -5,6 +5,7 @@ pub mod error;
 pub mod mcp;
 pub mod routes;
 pub mod services;
+pub mod urls;
 
 use sea_orm::DatabaseConnection;
 

@@ -25,6 +25,9 @@ Environment="PORT=3000"
 # before `just deploy`. Leave unset to allow only localhost. See README →
 # MCP Server troubleshooting.
 Environment="MCP_ALLOWED_HOSTS=dietpi.local"
+# PUBLIC_BASE_URL: the address the family opens fewd at. MCP tool results link
+# meals, prep sessions and recipes under it. Leave unset to get bare paths.
+#Environment="PUBLIC_BASE_URL=http://dietpi.local:3000"
 # Without this, tracing_subscriber::fmt::init() defaults to ERROR-only and the
 # server emits NO app/request logs — leaving the journal blank but for systemd's
 # own lifecycle lines. `tower_http=debug` surfaces TraceLayer's per-request

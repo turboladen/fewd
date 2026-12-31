@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   useCreateMeal,
   useDeleteMeal,
@@ -11,6 +12,7 @@ import {
   useMealTemplates,
 } from '../hooks/useMealTemplates'
 import { usePeople } from '../hooks/usePeople'
+import { usePrepSessions } from '../hooks/usePrep'
 import { useRecipes } from '../hooks/useRecipes'
 import type { CreateMealDto, MealType, ParsedMeal, PersonServing } from '../types/meal'
 import { MEAL_TYPES, parseMeal } from '../types/meal'
@@ -212,12 +214,14 @@ function formatFoodLabel(items: PersonServing[], recipeNames: Map<string, string
 
 function MealSlot({
   mealType,
+  dateLabel,
   meal,
   people,
   recipeNames,
   onClick,
 }: {
   mealType: string
+  dateLabel: string
   meal: ParsedMeal | undefined
   people: Person[]
   recipeNames: Map<string, string>
@@ -227,31 +231,42 @@ function MealSlot({
   const grouped = meal ? groupServingsByPerson(meal.servings) : new Map()
 
   return (
-    <button
-      onClick={onClick}
-      className={`w-full text-left p-2 rounded border text-xs ${
-        hasServings
-          ? 'bg-white border-stone-200 hover:border-primary-300'
-          : 'bg-stone-50 border-dashed border-stone-300 hover:border-primary-300 hover:bg-primary-50'
-      }`}
-    >
-      <div className='font-medium text-stone-700 mb-1'>{mealType}</div>
-      {hasServings
-        ? (
-          <div className='space-y-0.5'>
-            {[...grouped.entries()].map(([personId, items]) => {
-              const personName = people.find((p) => p.id === personId)?.name ?? '?'
-              return (
-                <div key={personId} className='text-stone-500 truncate'>
-                  <span className='text-stone-700'>{personName}</span>:{' '}
-                  {formatFoodLabel(items, recipeNames)}
-                </div>
-              )
-            })}
-          </div>
-        )
-        : <div className='text-stone-400'>+ Plan</div>}
-    </button>
+    <div className='relative'>
+      {hasServings && (
+        <Link
+          to={`/meals/${meal.id}`}
+          aria-label={`Open ${mealType} meal page for ${dateLabel}`}
+          className='absolute top-0 right-0 z-10 flex min-h-11 min-w-11 items-center justify-center text-primary-600 hover:text-primary-800 text-xs'
+        >
+          Open
+        </Link>
+      )}
+      <button
+        onClick={onClick}
+        className={`w-full text-left p-2 rounded border text-xs ${
+          hasServings
+            ? 'bg-white border-stone-200 hover:border-primary-300'
+            : 'bg-stone-50 border-dashed border-stone-300 hover:border-primary-300 hover:bg-primary-50'
+        }`}
+      >
+        <div className='font-medium text-stone-700 mb-1'>{mealType}</div>
+        {hasServings
+          ? (
+            <div className='space-y-0.5'>
+              {[...grouped.entries()].map(([personId, items]) => {
+                const personName = people.find((p) => p.id === personId)?.name ?? '?'
+                return (
+                  <div key={personId} className='text-stone-500 truncate'>
+                    <span className='text-stone-700'>{personName}</span>:{' '}
+                    {formatFoodLabel(items, recipeNames)}
+                  </div>
+                )
+              })}
+            </div>
+          )
+          : <div className='text-stone-400'>+ Plan</div>}
+      </button>
+    </div>
   )
 }
 
@@ -864,6 +879,8 @@ export function MealPlanner() {
     startDate,
     endDate,
   )
+  const { data: prepSessions, isError: prepSessionsError, refetch: refetchPrepSessions } =
+    usePrepSessions(startDate, endDate)
   const { data: people } = usePeople()
   const { data: rawRecipes } = useRecipes()
 
@@ -1077,6 +1094,19 @@ export function MealPlanner() {
         </div>
       </div>
 
+      {prepSessionsError && (
+        <div className='mb-4 panel-warning flex flex-wrap items-center gap-2 text-sm'>
+          <p>Couldn't load prep sessions</p>
+          <button
+            type='button'
+            className='btn-sm btn-outline'
+            onClick={() => void refetchPrepSessions()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {mealsError && (
         <div className='mb-4 panel-error text-red-700 text-sm'>
           Failed to load meals: {String(mealsError)}
@@ -1110,6 +1140,20 @@ export function MealPlanner() {
                 {formatDateDisplay(date)}
               </div>
 
+              {/* Prep sessions */}
+              {(prepSessions ?? []).filter((ps) => ps.date === dateKey).map((ps) => (
+                <Link
+                  key={ps.id}
+                  to={`/prep/${ps.id}`}
+                  className={`block mb-1 rounded bg-accent-50 border border-accent-200 px-2 py-1 text-xs text-stone-700 hover:border-accent-400 ${
+                    ps.skipped_at ? 'line-through opacity-60' : ''
+                  }`}
+                >
+                  {ps.title}
+                  {ps.skipped_at && <span>{' (skipped)'}</span>}
+                </Link>
+              ))}
+
               {/* Default meal slots */}
               <div className='space-y-1'>
                 {DEFAULT_MEALS.map(({ type, order }) => {
@@ -1120,6 +1164,7 @@ export function MealPlanner() {
                     <MealSlot
                       key={type}
                       mealType={type}
+                      dateLabel={formatDateDisplay(date)}
                       meal={meal}
                       people={activePeople}
                       recipeNames={recipeNames}
@@ -1134,6 +1179,7 @@ export function MealPlanner() {
                   <MealSlot
                     key={meal.id}
                     mealType={meal.meal_type}
+                    dateLabel={formatDateDisplay(date)}
                     meal={meal}
                     people={activePeople}
                     recipeNames={recipeNames}

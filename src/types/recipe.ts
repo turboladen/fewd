@@ -373,6 +373,30 @@ export function formatAmount(amount: IngredientAmount): string {
   return `${amount.min}-${amount.max}`
 }
 
+function roundAmount(value: number): number {
+  return Math.round(value * 1e6) / 1e6
+}
+
+/**
+ * Returns the ingredient with its amount, and its alternative's amount,
+ * multiplied by `factor`. A range scales both ends, and an unspecified
+ * (zero) amount stays unspecified. Scaled values round to six decimals.
+ */
+export function scaleIngredient(ingredient: Ingredient, factor: number): Ingredient {
+  const amount: IngredientAmount = ingredient.amount.type === 'single'
+    ? { type: 'single', value: roundAmount(ingredient.amount.value * factor) }
+    : {
+      type: 'range',
+      min: roundAmount(ingredient.amount.min * factor),
+      max: roundAmount(ingredient.amount.max * factor),
+    }
+  return {
+    ...ingredient,
+    amount,
+    or_alternative: ingredient.or_alternative && scaleIngredient(ingredient.or_alternative, factor),
+  }
+}
+
 /**
  * Returns `current / original`, or `null` if the original reference is 0.
  * For `range` amounts on either side, uses `.min` on both — callers that

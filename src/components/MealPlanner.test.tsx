@@ -1,6 +1,12 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeMeal, makeMealTemplate, makePerson, makeRecipe } from '../test/factories'
+import {
+  makeMeal,
+  makeMealTemplate,
+  makePerson,
+  makePrepSession,
+  makeRecipe,
+} from '../test/factories'
 import { installFetchMock, mockJson, resetFetchMock } from '../test/fetchMock'
 import { renderWithProviders } from '../test/renderWithProviders'
 import type { PersonServing } from '../types/meal'
@@ -546,5 +552,96 @@ describe('MealPlanner — editing a serving that carries a day-of note', () => {
 
     const serving = await savedServing()
     expect(serving).toMatchObject({ recipe_id: 'r-pasta', servings_count: 2, day_of_note: NOTE })
+  })
+})
+
+describe('MealPlanner — links to meal and prep pages', () => {
+  const PREP_URL = `/api/prep-sessions?start=${MONDAY}&end=${SUNDAY}`
+  const alice = makePerson({ id: 'p1', name: 'Alice' })
+  const pasta = makeRecipe({ id: 'r-pasta', name: 'Pasta', servings: 4 })
+  const meal = makeMeal({
+    id: 'm-link',
+    date: MONDAY,
+    meal_type: 'Dinner',
+    order_index: 2,
+    servings: [{
+      food_type: 'recipe',
+      person_id: 'p1',
+      recipe_id: 'r-pasta',
+      servings_count: 4,
+      notes: null,
+    }],
+  })
+
+  function renderPlanner(sessions = [makePrepSession({ id: 's-sun', date: SUNDAY })]) {
+    mockJson('GET', '/api/people', [alice])
+    mockJson('GET', '/api/recipes', [pasta])
+    mockJson('GET', MEALS_URL, [meal])
+    mockJson('GET', '/api/meal-templates', [])
+    mockJson('GET', PREP_URL, sessions)
+    return renderWithProviders(<MealPlanner />)
+  }
+
+  it('links a meal to its meal page', async () => {
+    renderPlanner()
+    const link = await screen.findByRole('link', { name: /Open Dinner meal page/ })
+    expect(link).toHaveAttribute('href', '/meals/m-link')
+    expect(screen.getAllByRole('link', { name: /Open .* meal page/ })).toHaveLength(1)
+  })
+
+  it('shows a prep session on its date linking to the prep page', async () => {
+    renderPlanner()
+    const link = await screen.findByRole('link', { name: /Sunday prep/ })
+    expect(link).toHaveAttribute('href', '/prep/s-sun')
+  })
+
+  it('marks a skipped prep session with visible text', async () => {
+    renderPlanner([
+      makePrepSession({ id: 's-sun', date: SUNDAY, skipped_at: '2026-04-25T10:00:00Z' }),
+    ])
+    const link = await screen.findByRole('link', { name: /Sunday prep.*skipped/ })
+    expect(link).toHaveTextContent('Sunday prep (skipped)')
+  })
+
+  it('says prep sessions failed to load and offers retry without hiding the planner', async () => {
+    mockJson('GET', '/api/people', [alice])
+    mockJson('GET', '/api/recipes', [pasta])
+    mockJson('GET', MEALS_URL, [meal])
+    mockJson('GET', '/api/meal-templates', [])
+    mockJson('GET', PREP_URL, { message: 'boom' }, { status: 500 })
+    renderWithProviders(<MealPlanner />)
+    expect(await screen.findByText("Couldn't load prep sessions")).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open Dinner meal page/ })).toBeInTheDocument()
+
+    mockJson('GET', PREP_URL, [makePrepSession({ id: 's-sun', date: SUNDAY })])
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('link', { name: /Sunday prep/ })).toBeInTheDocument()
+    expect(screen.queryByText("Couldn't load prep sessions")).not.toBeInTheDocument()
+  })
+
+  it('names the day in a meal page link', async () => {
+    renderPlanner()
+    expect(await screen.findByRole('link', { name: 'Open Dinner meal page for Mon 4/20' }))
+      .toHaveAttribute('href', '/meals/m-link')
+  })
+
+  it('an empty slot has no meal page link', async () => {
+    const empty = makeMeal({ id: 'm-empty', date: MONDAY, meal_type: 'Lunch', order_index: 1 })
+    mockJson('GET', '/api/people', [alice])
+    mockJson('GET', '/api/recipes', [pasta])
+    mockJson('GET', MEALS_URL, [meal, empty])
+    mockJson('GET', '/api/meal-templates', [])
+    mockJson('GET', PREP_URL, [])
+    renderWithProviders(<MealPlanner />)
+    await screen.findByRole('link', { name: /Open Dinner meal page/ })
+    expect(screen.queryByRole('link', { name: /Open Lunch meal page/ })).not.toBeInTheDocument()
+    expect(document.querySelector('a[href="/meals/m-empty"]')).toBeNull()
+  })
+
+  it("clicking a meal's edit control still opens the editor", async () => {
+    renderPlanner()
+    await screen.findByRole('link', { name: /Open Dinner meal page/ })
+    fireEvent.click(screen.getAllByRole('button', { name: /Dinner/ })[0])
+    expect(await screen.findByRole('button', { name: 'Save Changes' })).toBeInTheDocument()
   })
 })

@@ -29,6 +29,7 @@ use crate::services::recipe_service::{RecipeService, SearchFilters};
 use crate::services::recipe_variant::{build_variant_dto, VariantError};
 use crate::services::service_error::ServiceError;
 use crate::services::shopping_service::ShoppingService;
+use crate::urls::PublicUrls;
 
 use super::lookups::{normalize_slug, MealLookups};
 use super::schemas::errors::{variant_error_message, InputError, ResolveError};
@@ -62,12 +63,24 @@ pub const MAX_LIST_RESULTS: usize = 500;
 #[derive(Clone)]
 pub struct FewdMcp {
     db: Arc<DatabaseConnection>,
+    urls: PublicUrls,
 }
 
 #[tool_router]
 impl FewdMcp {
+    /// Builds a handler whose results carry paths, because no public base
+    /// URL is set. Use [`FewdMcp::with_public_urls`] to give them full links.
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db: Arc::new(db) }
+        Self {
+            db: Arc::new(db),
+            urls: PublicUrls::default(),
+        }
+    }
+
+    /// Sets the base that meal, prep session and recipe links are built on.
+    pub fn with_public_urls(mut self, urls: PublicUrls) -> Self {
+        self.urls = urls;
+        self
     }
 
     /// Smoke-test tool. Keeps the auth → tool pipeline verifiable without
@@ -115,7 +128,7 @@ impl FewdMcp {
         }
         let out = recipes
             .iter()
-            .map(recipe_to_brief)
+            .map(|r| recipe_to_brief(r, &self.urls))
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal_error)?;
         tool_json_result(&out)
@@ -169,7 +182,7 @@ impl FewdMcp {
         }
         let out = recipes
             .iter()
-            .map(recipe_to_brief)
+            .map(|r| recipe_to_brief(r, &self.urls))
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal_error)?;
         tool_json_result(&out)
@@ -240,7 +253,7 @@ impl FewdMcp {
         };
 
         let parent_slug = self.parent_slug_for(&recipe).await?;
-        let out = recipe_to_full(&recipe, parent_slug).map_err(internal_error)?;
+        let out = recipe_to_full(&recipe, parent_slug, &self.urls).map_err(internal_error)?;
         tool_json_result(&out)
     }
 
@@ -462,7 +475,7 @@ impl FewdMcp {
         let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
         let out = meals
             .iter()
-            .map(|m| meal_to_brief(m, &lookups))
+            .map(|m| meal_to_brief(m, &lookups, &self.urls))
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal_error)?;
         tool_json_result(&out)
@@ -589,7 +602,8 @@ impl FewdMcp {
             Ok(recipe) => recipe,
             Err(e) => return service_error(e),
         };
-        let full = recipe_to_full(&created, parent_slug_canonical).map_err(internal_error)?;
+        let full =
+            recipe_to_full(&created, parent_slug_canonical, &self.urls).map_err(internal_error)?;
         tool_json_result(&full)
     }
 
@@ -633,7 +647,8 @@ impl FewdMcp {
             Ok(recipe) => recipe,
             Err(e) => return service_error(e),
         };
-        let full = recipe_to_full(&created, Some(parent.slug)).map_err(internal_error)?;
+        let full =
+            recipe_to_full(&created, Some(parent.slug), &self.urls).map_err(internal_error)?;
         tool_json_result(&full)
     }
 
@@ -666,7 +681,7 @@ impl FewdMcp {
             Err(e) => return service_error(e),
         };
         let parent_slug = self.parent_slug_for(&updated).await?;
-        let full = recipe_to_full(&updated, parent_slug).map_err(internal_error)?;
+        let full = recipe_to_full(&updated, parent_slug, &self.urls).map_err(internal_error)?;
         tool_json_result(&full)
     }
 
@@ -696,7 +711,7 @@ impl FewdMcp {
         // The brief shape carries both `is_favorite` and `rating`, so it
         // confirms the write without re-shipping ingredients and
         // instructions on every call.
-        let brief = recipe_to_brief(&updated).map_err(internal_error)?;
+        let brief = recipe_to_brief(&updated, &self.urls).map_err(internal_error)?;
         tool_json_result(&brief)
     }
 
@@ -726,7 +741,7 @@ impl FewdMcp {
             Ok(recipe) => recipe,
             Err(e) => return service_error(e),
         };
-        let brief = recipe_to_brief(&updated).map_err(internal_error)?;
+        let brief = recipe_to_brief(&updated, &self.urls).map_err(internal_error)?;
         tool_json_result(&brief)
     }
 
@@ -751,7 +766,7 @@ impl FewdMcp {
         let updated = RecipeService::clear_rating(&self.db, existing)
             .await
             .map_err(db_error)?;
-        let brief = recipe_to_brief(&updated).map_err(internal_error)?;
+        let brief = recipe_to_brief(&updated, &self.urls).map_err(internal_error)?;
         tool_json_result(&brief)
     }
 
@@ -827,7 +842,7 @@ impl FewdMcp {
             Ok(meal) => meal,
             Err(e) => return service_error(e),
         };
-        let brief = meal_to_brief(&created, &lookups).map_err(internal_error)?;
+        let brief = meal_to_brief(&created, &lookups, &self.urls).map_err(internal_error)?;
         tool_json_result(&brief)
     }
 
@@ -862,7 +877,7 @@ impl FewdMcp {
             Ok(meal) => meal,
             Err(e) => return service_error(e),
         };
-        let brief = meal_to_brief(&updated, &lookups).map_err(internal_error)?;
+        let brief = meal_to_brief(&updated, &lookups, &self.urls).map_err(internal_error)?;
         tool_json_result(&brief)
     }
     #[tool(
@@ -889,11 +904,11 @@ impl FewdMcp {
         // The brief is built before the delete so the response can still
         // resolve the meal's recipe and person names.
         let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
-        let brief = meal_to_brief(&meal, &lookups).map_err(internal_error)?;
+        let brief = meal_to_brief(&meal, &lookups, &self.urls).map_err(internal_error)?;
         MealService::delete(&self.db, input.id)
             .await
             .map_err(db_error)?;
-        tool_json_result(&serde_json::json!({ "deleted": brief }))
+        tool_json_result(&serde_json::json!({ "deleted": without_link(brief) }))
     }
     #[tool(
         name = "create_prep_session",
@@ -920,7 +935,7 @@ impl FewdMcp {
             Ok(session) => session,
             Err(e) => return service_error(e),
         };
-        tool_json_result(&prep_session_to_out(&created, &lookups))
+        tool_json_result(&prep_session_to_out(&created, &lookups, &self.urls))
     }
 
     #[tool(
@@ -945,7 +960,7 @@ impl FewdMcp {
             ));
         };
         let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
-        tool_json_result(&prep_session_to_out(&session, &lookups))
+        tool_json_result(&prep_session_to_out(&session, &lookups, &self.urls))
     }
 
     #[tool(
@@ -986,7 +1001,7 @@ impl FewdMcp {
         let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
         let out: Vec<_> = sessions
             .iter()
-            .map(|s| prep_session_to_out(s, &lookups))
+            .map(|s| prep_session_to_out(s, &lookups, &self.urls))
             .collect();
         tool_json_result(&out)
     }
@@ -1083,7 +1098,7 @@ impl FewdMcp {
                 }
             };
         }
-        tool_json_result(&prep_session_to_out(&updated, &lookups))
+        tool_json_result(&prep_session_to_out(&updated, &lookups, &self.urls))
     }
 
     #[tool(
@@ -1110,11 +1125,11 @@ impl FewdMcp {
         // The output is built before the delete so it can still resolve the
         // tasks' recipe and person names.
         let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
-        let out = prep_session_to_out(&session, &lookups);
+        let out = prep_session_to_out(&session, &lookups, &self.urls);
         if let Err(e) = PrepSessionService::delete(&self.db, input.id).await {
             return service_error(e);
         }
-        tool_json_result(&serde_json::json!({ "deleted": out }))
+        tool_json_result(&serde_json::json!({ "deleted": without_link(out) }))
     }
 
     #[tool(
@@ -1248,6 +1263,9 @@ impl ServerHandler for FewdMcp {
                  `update_person` for a family member's standing note, like, dislike, \
                  or drink preference; `favorite_recipe` and `rate_recipe` when someone says \
                  how a dish landed, which sharpens the next session's shortlist. \
+                 Every meal, prep session and recipe result carries a `url`; adding \
+                 `?person=<name>` (percent-encoded) to a meal link moves that person's \
+                 serving to the top and keeps the others, and the links are for calendar events and messages. \
                  All date inputs are YYYY-MM-DD.",
             )
     }
@@ -1527,6 +1545,17 @@ pub(super) enum DislikeResolveError {
     /// `String` — the wrap into `McpError` happens at the protocol-layer
     /// call site only, never inside this helper.
     Internal(String),
+}
+
+/// Serializes a link-bearing output and drops its `url` and `url_note`, for a
+/// record whose page no longer exists.
+fn without_link<T: serde::Serialize>(value: T) -> serde_json::Value {
+    let mut json = serde_json::to_value(value).expect("tool outputs serialize");
+    if let Some(object) = json.as_object_mut() {
+        object.remove("url");
+        object.remove("url_note");
+    }
+    json
 }
 
 /// Pure helper extracted from `FewdMcp::resolve_dislikes_for_persons` so the
@@ -2278,8 +2307,10 @@ mod tests {
             .await
             .expect("query")
             .expect("recipe saved");
-        let full = serde_json::to_value(recipe_to_full(&stored, None).expect("row parses"))
-            .expect("serializes");
+        let full = serde_json::to_value(
+            recipe_to_full(&stored, None, &PublicUrls::default()).expect("row parses"),
+        )
+        .expect("serializes");
         assert_eq!(full["source_url"], "https://example.com/p/quiche");
         assert_eq!(full["portion_size"]["unit"], "slices");
         assert_eq!(full["nutrition_per_serving"]["calories"], 475);
@@ -2753,6 +2784,41 @@ mod tests {
         )
         .await;
         assert_tool_user_error(result, &["ghost-recipe", "search_recipes"]);
+    }
+
+    #[tokio::test]
+    async fn delete_meal_result_has_no_url() {
+        let mcp = mcp_with_base("https://home.example").await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        let result = mcp
+            .delete_meal(LenientParameters::<DeleteMealInput>::extract(Some(
+                serde_json::json!({"id": meal.id})
+                    .as_object()
+                    .expect("object args")
+                    .clone(),
+            )))
+            .await
+            .expect("delete_meal returns Ok");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["deleted"]["id"], meal.id.as_str());
+        assert!(returned["deleted"].get("url").is_none(), "{returned}");
+        assert!(returned["deleted"].get("url_note").is_none(), "{returned}");
+    }
+
+    #[tokio::test]
+    async fn delete_prep_session_result_has_no_url() {
+        let mcp = mcp_with_base("https://home.example").await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let id = session["id"].as_str().expect("id");
+        let result = delete_prep_with(&mcp, serde_json::json!({"id": id}))
+            .await
+            .expect("delete returns Ok");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["deleted"]["id"], id);
+        assert!(returned["deleted"].get("url").is_none(), "{returned}");
+        assert!(returned["deleted"].get("url_note").is_none(), "{returned}");
     }
 
     #[tokio::test]
@@ -3455,11 +3521,11 @@ mod tests {
         let with = seed_recipe_with_content(&mcp, "Lasagna").await;
         let without = seed_recipe(&mcp, "Toast").await;
 
-        let brief = recipe_to_brief(&with).expect("brief");
+        let brief = recipe_to_brief(&with, &PublicUrls::default()).expect("brief");
         assert_eq!(brief.calories, Some(400));
         assert_eq!(brief.protein_grams, Some(30));
 
-        let brief = recipe_to_brief(&without).expect("brief");
+        let brief = recipe_to_brief(&without, &PublicUrls::default()).expect("brief");
         assert_eq!(brief.calories, None);
         assert_eq!(brief.protein_grams, None);
     }
@@ -3681,8 +3747,8 @@ mod tests {
         active.nutrition_per_serving = Set(Some("{not json".to_string()));
         let broken = active.update(&*mcp.db).await.expect("store malformed row");
 
-        let brief =
-            recipe_to_brief(&broken).expect("a bad nutrition column does not fail the brief");
+        let brief = recipe_to_brief(&broken, &PublicUrls::default())
+            .expect("a bad nutrition column does not fail the brief");
         assert_eq!(brief.calories, None);
         assert_eq!(brief.protein_grams, None);
         assert_eq!(brief.slug, broken.slug);
@@ -6800,6 +6866,132 @@ mod tests {
             .expect("read prep session")
     }
 
+    async fn mcp_with_base(base: &str) -> FewdMcp {
+        setup_test_mcp()
+            .await
+            .with_public_urls(PublicUrls::from_env_value(Some(base)).expect("valid base"))
+    }
+
+    #[tokio::test]
+    async fn create_meal_result_carries_a_url() {
+        let mcp = mcp_with_base("https://home.example").await;
+        let recipe = seed_recipe(&mcp, "Linked Chili").await;
+        seed_person(&mcp, "Alice").await;
+        let meal = seed_meal(&mcp, "Alice", &recipe.slug).await;
+        // The seed helper returns the stored row, so call again for the result.
+        let input: CreateMealInput = serde_json::from_value(serde_json::json!({
+            "date": "2026-03-03",
+            "meal_type": "Dinner",
+            "servings": [{
+                "kind": "recipe",
+                "person_name": "Alice",
+                "recipe_slug": recipe.slug,
+                "servings_count": 1.0
+            }]
+        }))
+        .expect("CreateMealInput JSON shape");
+        let result = mcp
+            .create_meal(LenientParameters::for_test(input))
+            .await
+            .expect("create_meal returns Ok");
+        let brief = tool_result_json(&result);
+        let id = brief["id"].as_str().expect("id");
+        assert_eq!(brief["url"], format!("https://home.example/meals/{id}"));
+        assert!(brief.get("url_note").is_none(), "{brief}");
+        let stored = MealService::get_by_id(&mcp.db, id.to_string())
+            .await
+            .expect("read meal")
+            .expect("meal stored");
+        assert_eq!(stored.id, id);
+        assert_ne!(stored.id, meal.id);
+    }
+
+    #[tokio::test]
+    async fn create_meal_result_without_a_base_url_carries_a_path_and_a_note() {
+        let mcp = setup_test_mcp().await;
+        let recipe = seed_recipe(&mcp, "Unlinked Chili").await;
+        seed_person(&mcp, "Alice").await;
+        let meal = seed_meal(&mcp, "Alice", &recipe.slug).await;
+        let list = mcp
+            .list_meals(LenientParameters::for_test(
+                serde_json::from_value(serde_json::json!({
+                    "start_date": "2026-03-02",
+                    "end_date": "2026-03-02"
+                }))
+                .expect("list_meals input"),
+            ))
+            .await
+            .expect("list_meals returns Ok");
+        let listed = tool_result_json(&list);
+        let first = &listed.as_array().expect("array")[0];
+        assert_eq!(first["url"], format!("/meals/{}", meal.id));
+        assert!(
+            first["url_note"]
+                .as_str()
+                .expect("note")
+                .contains("PUBLIC_BASE_URL"),
+            "{first}"
+        );
+    }
+
+    #[tokio::test]
+    async fn prep_session_and_recipe_results_carry_a_url() {
+        let mcp = mcp_with_base("https://home.example:8080").await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let id = session["id"].as_str().expect("id");
+        assert_eq!(
+            session["url"],
+            format!("https://home.example:8080/prep/{id}")
+        );
+
+        let recipe = seed_recipe(&mcp, "Linked Stew").await;
+        let result = mcp
+            .get_recipe(LenientParameters::for_test(GetRecipeParams {
+                slug: recipe.slug.clone(),
+            }))
+            .await
+            .expect("get_recipe returns Ok");
+        let full = tool_result_json(&result);
+        assert_eq!(
+            full["url"],
+            format!("https://home.example:8080/recipes/{}", recipe.slug)
+        );
+        assert!(full.get("url_note").is_none(), "{full}");
+        // A recipe brief carries the same link.
+        let brief = tool_result_json(&rate(&mcp, &recipe.slug, 4.0).await);
+        assert_eq!(
+            brief["url"],
+            format!("https://home.example:8080/recipes/{}", recipe.slug)
+        );
+        // `source_url` is a different field and stays.
+        assert!(full.get("source_url").is_some(), "{full}");
+    }
+
+    #[tokio::test]
+    async fn recipe_link_opens_by_slug() {
+        let mcp = mcp_with_base("https://home.example:8080").await;
+        let recipe = seed_recipe(&mcp, "Linked Stew").await;
+        assert_ne!(recipe.id, recipe.slug);
+        let result = mcp
+            .get_recipe(LenientParameters::for_test(GetRecipeParams {
+                slug: recipe.slug.clone(),
+            }))
+            .await
+            .expect("get_recipe returns Ok");
+        let full = tool_result_json(&result);
+        let url = full["url"].as_str().expect("url");
+        let path_slug = url
+            .rsplit_once("/recipes/")
+            .expect("recipe path")
+            .1
+            .to_string();
+        // The web route and `GET /api/recipes/{slug}` both resolve by slug.
+        let opened = RecipeService::get_by_slug(&mcp.db, path_slug)
+            .await
+            .expect("lookup succeeds");
+        assert_eq!(opened.expect("link opens a recipe").id, recipe.id);
+    }
+
     #[tokio::test]
     async fn create_prep_session_returns_the_stored_session() {
         let mcp = setup_test_mcp().await;
@@ -6870,6 +7062,15 @@ mod tests {
             "the task must no longer list the meal: {:?}",
             stored.tasks[0].meal_ids
         );
+    }
+
+    #[tokio::test]
+    async fn get_info_describes_the_person_parameter_as_reordering() {
+        let mcp = setup_test_mcp().await;
+        let text = mcp.get_info().instructions.expect("instructions");
+        assert!(text.contains("`?person=<name>`"), "{text}");
+        assert!(text.contains("to the top"), "{text}");
+        assert!(!text.contains("shows only that person"), "{text}");
     }
 
     #[tokio::test]

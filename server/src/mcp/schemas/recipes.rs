@@ -12,6 +12,7 @@ use crate::services::recipe_variant::{
     IngredientChange, IngredientMatch, InstructionChange, InstructionEdit, PrepFilter, VariantSpec,
 };
 use crate::services::service_error::{whole_star_rating, KEEPS_DAYS_RANGE};
+use crate::urls::{LinkOut, PublicUrls};
 
 use super::common::{
     blank_to_none, format_date, ingredient_in, ingredient_out, nutrition_in, nutrition_out,
@@ -41,6 +42,8 @@ pub struct RecipeBrief {
     pub protein_grams: Option<i32>,
     /// Days the cooked dish keeps in the fridge, when the recipe records it.
     pub keeps_days: Option<i32>,
+    #[serde(flatten)]
+    pub link: LinkOut,
 }
 
 /// What the recipe records about making it ahead. A field is `null` when
@@ -83,6 +86,8 @@ pub struct RecipeFull {
     pub rating: Option<f64>,
     /// `null` when the recipe records none of the make-ahead facts.
     pub make_ahead: Option<MakeAheadOut>,
+    #[serde(flatten)]
+    pub link: LinkOut,
 }
 
 /// Filters for the `search_recipes` MCP tool.
@@ -356,7 +361,7 @@ pub struct CreateRecipeInput {
     pub make_ahead_notes: Option<String>,
 }
 
-pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
+pub fn recipe_to_brief(recipe: &recipe::Model, urls: &PublicUrls) -> Result<RecipeBrief, String> {
     let tags: Vec<String> = parse_json(&recipe.tags, "recipe tags")?;
     let total_time: Option<TimeValueDto> =
         parse_optional_json(recipe.total_time.as_deref(), "recipe total_time")?;
@@ -385,6 +390,7 @@ pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
         calories: nutrition.as_ref().and_then(|n| n.calories),
         protein_grams: nutrition.as_ref().and_then(|n| n.protein_grams),
         keeps_days: recipe.keeps_days,
+        link: urls.recipe(&recipe.slug),
     })
 }
 
@@ -403,6 +409,7 @@ fn make_ahead_out(recipe: &recipe::Model) -> Option<MakeAheadOut> {
 pub fn recipe_to_full(
     recipe: &recipe::Model,
     parent_slug: Option<String>,
+    urls: &PublicUrls,
 ) -> Result<RecipeFull, String> {
     let tags: Vec<String> = parse_json(&recipe.tags, "recipe tags")?;
     let ingredients: Vec<IngredientDto> = parse_json(&recipe.ingredients, "recipe ingredients")?;
@@ -444,6 +451,7 @@ pub fn recipe_to_full(
         last_planned: recipe.last_planned.map(format_date),
         rating: recipe.rating,
         make_ahead: make_ahead_out(recipe),
+        link: urls.recipe(&recipe.slug),
     })
 }
 

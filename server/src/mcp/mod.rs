@@ -61,6 +61,7 @@ use serde_json::json;
 
 use crate::entities::person;
 use crate::services::mcp_token_service::McpTokenService;
+use crate::urls::PublicUrls;
 
 use self::handler::FewdMcp;
 use self::session_manager::ReattachingSessionManager;
@@ -81,11 +82,18 @@ mod session_manager;
 #[derive(Clone, Debug)]
 pub struct AuthenticatedPerson(pub person::Model);
 
-/// Build the Axum router for the MCP endpoint.
+/// Build the Axum router for the MCP endpoint, with tool results carrying
+/// paths because no public base URL is set.
 pub fn router(db: DatabaseConnection) -> Router {
+    router_with_urls(db, PublicUrls::default())
+}
+
+/// Build the Axum router for the MCP endpoint, with tool results carrying
+/// links built on `urls`.
+pub fn router_with_urls(db: DatabaseConnection, urls: PublicUrls) -> Router {
     let handler_factory = {
         let db = db.clone();
-        move || Ok::<_, std::io::Error>(FewdMcp::new(db.clone()))
+        move || Ok::<_, std::io::Error>(FewdMcp::new(db.clone()).with_public_urls(urls.clone()))
     };
 
     // An idle session is freed after 12 hours, which keeps memory low on the

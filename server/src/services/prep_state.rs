@@ -34,6 +34,8 @@ pub enum PrepState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServingPrepDto {
     pub person_id: String,
+    /// The serving's recipe id; `None` for an ad-hoc serving.
+    pub recipe_id: Option<String>,
     pub state: String,
     pub outstanding: Vec<OutstandingTask>,
 }
@@ -142,6 +144,7 @@ pub fn meal_prep(
                 };
             ServingPrepDto {
                 person_id: person_id.clone(),
+                recipe_id: recipe_id.map(str::to_string),
                 state: state.to_string(),
                 outstanding,
             }
@@ -343,6 +346,8 @@ mod tests {
         let out = meal_prep(&m, &s).expect("servings parse");
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].person_id, "p1");
+        assert_eq!(out[0].recipe_id.as_deref(), Some("r1"));
+        assert_eq!(out[1].recipe_id.as_deref(), Some("r2"));
         assert_eq!(out[0].state, "prepped");
         assert!(out[0].outstanding.is_empty());
         assert_eq!(out[1].person_id, "p2");
@@ -391,6 +396,7 @@ mod tests {
         )];
         let out = meal_prep(&m, &s).expect("servings parse");
         assert_eq!(out[0].state, "none_planned");
+        assert_eq!(out[0].recipe_id, None);
     }
 
     #[test]
