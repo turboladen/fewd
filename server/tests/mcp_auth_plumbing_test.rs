@@ -48,6 +48,7 @@ async fn setup_db_with_token() -> (DatabaseConnection, String) {
             notes: None,
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         },
     )
     .await

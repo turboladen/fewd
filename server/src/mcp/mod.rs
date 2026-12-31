@@ -329,6 +329,7 @@ mod tests {
                 notes: None,
                 drink_preferences: None,
                 drink_dislikes: None,
+                ..Default::default()
             },
         )
         .await

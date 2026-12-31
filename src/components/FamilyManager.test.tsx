@@ -177,6 +177,40 @@ describe('FamilyManager', () => {
     expect(putBody).not.toHaveProperty('dietary_goals')
   })
 
+  it('saves the four daily targets and clears one when its input is emptied', async () => {
+    const alice = makePerson({
+      id: 'p1',
+      name: 'Alice',
+      calorie_target: 2000,
+      protein_target_grams: 120,
+      carbs_target_grams: null,
+      fat_target_grams: null,
+    })
+    mockJson('GET', '/api/people', [alice])
+    renderWithProviders(<FamilyManager />)
+    await waitFor(() => expect(screen.getByText('Alice')).toBeInTheDocument())
+    expect(screen.getByText('2000 kcal, 120 g protein')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Alice' }))
+
+    expect(screen.getByLabelText('Calories')).toHaveValue(2000)
+    fireEvent.change(screen.getByLabelText('Calories'), { target: { value: '2400' } })
+    fireEvent.change(screen.getByLabelText('Protein (g)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Carbs (g)'), { target: { value: '250' } })
+    fireEvent.change(screen.getByLabelText('Fat (g)'), { target: { value: '70' } })
+    mockJson('PUT', '/api/people/p1', alice)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true)
+    )
+    const putCall = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PUT')
+    const putBody = JSON.parse((putCall![1] as RequestInit).body as string)
+    expect(putBody.calorie_target).toBe(2400)
+    expect(putBody.protein_target_grams).toBeNull()
+    expect(putBody.carbs_target_grams).toBe(250)
+    expect(putBody.fat_target_grams).toBe(70)
+  })
+
   it('deletes a person: confirm Yes → DELETE → empty state returns', async () => {
     mockJson('GET', '/api/people', [makePerson({ id: 'p1', name: 'Alice' })])
 

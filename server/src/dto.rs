@@ -265,7 +265,7 @@ pub struct ImportRecipeFromUrlDto {
 
 // ─── Person DTOs ────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct CreatePersonDto {
     pub name: String,
     pub birthdate: String,
@@ -275,9 +275,13 @@ pub struct CreatePersonDto {
     pub notes: Option<String>,
     pub drink_preferences: Option<Vec<String>>,
     pub drink_dislikes: Option<Vec<String>>,
+    pub calorie_target: Option<i32>,
+    pub protein_target_grams: Option<i32>,
+    pub carbs_target_grams: Option<i32>,
+    pub fat_target_grams: Option<i32>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct UpdatePersonDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -305,6 +309,30 @@ pub struct UpdatePersonDto {
     pub drink_preferences: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drink_dislikes: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub calorie_target: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub protein_target_grams: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub carbs_target_grams: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fat_target_grams: Option<Option<i32>>,
 }
 
 // ─── Meal DTOs ──────────────────────────────────────────────────

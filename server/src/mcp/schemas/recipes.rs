@@ -35,6 +35,10 @@ pub struct RecipeBrief {
     pub last_planned: Option<String>,
     pub rating: Option<f64>,
     pub is_favorite: bool,
+    /// Calories per serving, when the recipe records nutrition.
+    pub calories: Option<i32>,
+    /// Protein in grams per serving, when the recipe records nutrition.
+    pub protein_grams: Option<i32>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -306,6 +310,16 @@ pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
     let tags: Vec<String> = parse_json(&recipe.tags, "recipe tags")?;
     let total_time: Option<TimeValueDto> =
         parse_optional_json(recipe.total_time.as_deref(), "recipe total_time")?;
+    // A malformed nutrition column leaves the brief without calories, so one
+    // bad row cannot fail a whole search or shortlist.
+    let nutrition: Option<NutritionDto> = parse_optional_json(
+        recipe.nutrition_per_serving.as_deref(),
+        "recipe nutrition_per_serving",
+    )
+    .unwrap_or_else(|err| {
+        tracing::warn!(slug = %recipe.slug, %err, "omitting unreadable nutrition from the recipe brief");
+        None
+    });
     Ok(RecipeBrief {
         slug: recipe.slug.clone(),
         name: recipe.name.clone(),
@@ -318,6 +332,8 @@ pub fn recipe_to_brief(recipe: &recipe::Model) -> Result<RecipeBrief, String> {
         last_planned: recipe.last_planned.map(format_date),
         rating: recipe.rating,
         is_favorite: recipe.is_favorite,
+        calories: nutrition.as_ref().and_then(|n| n.calories),
+        protein_grams: nutrition.as_ref().and_then(|n| n.protein_grams),
     })
 }
 

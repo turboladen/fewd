@@ -67,6 +67,14 @@ pub enum ValidationError {
     /// A meal `date` is not a calendar date in `YYYY-MM-DD` form. Carries
     /// the date as the caller sent it.
     InvalidDate(String),
+    /// A person's daily nutrition target is outside its accepted range.
+    /// Carries the value as the caller sent it.
+    TargetOutOfRange {
+        field: &'static str,
+        min: i32,
+        max: i32,
+        value: i32,
+    },
     /// A required field is empty or whitespace-only.
     EmptyField { field: &'static str },
     /// An ingredient or ad-hoc item has an empty or whitespace-only name.
@@ -110,6 +118,15 @@ impl std::fmt::Display for ValidationError {
             Self::InvalidDate(date) => write!(
                 f,
                 "date must be a calendar date in YYYY-MM-DD form (got '{date}')."
+            ),
+            Self::TargetOutOfRange {
+                field,
+                min,
+                max,
+                value,
+            } => write!(
+                f,
+                "{field} must be a whole number from {min} to {max} (got {value})."
             ),
             Self::EmptyField { field } => {
                 write!(f, "{field} must not be empty or whitespace-only.")
@@ -198,6 +215,7 @@ mod tests {
                 ValidationError::NonPositiveServingsCount(_)
                 | ValidationError::StoredServingsCount { .. } => "servings_count",
                 ValidationError::InvalidDate(_) => "date",
+                ValidationError::TargetOutOfRange { field, .. } => field,
                 ValidationError::EmptyField { field } => field,
                 ValidationError::EmptyIngredientName { field } => field,
             }
@@ -222,6 +240,12 @@ mod tests {
                 count: 0.0,
             },
             ValidationError::InvalidDate("06/10/2025".into()),
+            ValidationError::TargetOutOfRange {
+                field: "calorie_target",
+                min: 1,
+                max: 10000,
+                value: 0,
+            },
             ValidationError::EmptyField { field: "name" },
             ValidationError::EmptyIngredientName {
                 field: "ingredients[2].name".into(),

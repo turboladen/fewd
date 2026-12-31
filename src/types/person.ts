@@ -8,6 +8,10 @@ export interface Person {
   notes: string | null
   drink_preferences: string | null
   drink_dislikes: string | null
+  calorie_target: number | null
+  protein_target_grams: number | null
+  carbs_target_grams: number | null
+  fat_target_grams: number | null
   is_active: boolean
   created_at: string
   updated_at: string
@@ -32,6 +36,10 @@ export interface CreatePersonDto {
   notes?: string
   drink_preferences?: string[]
   drink_dislikes?: string[]
+  calorie_target?: number
+  protein_target_grams?: number
+  carbs_target_grams?: number
+  fat_target_grams?: number
 }
 
 /** A field set to `null` clears it; an absent field is left unchanged. */
@@ -45,6 +53,10 @@ export interface UpdatePersonDto {
   is_active?: boolean
   drink_preferences?: string[]
   drink_dislikes?: string[]
+  calorie_target?: number | null
+  protein_target_grams?: number | null
+  carbs_target_grams?: number | null
+  fat_target_grams?: number | null
 }
 
 export function parsePerson(person: Person) {

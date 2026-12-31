@@ -4,6 +4,9 @@ use fewd_lib::dto::{
 };
 use fewd_lib::services::meal_service::MealService;
 use fewd_lib::services::meal_template_service::MealTemplateService;
+use fewd_lib::services::nutrition_summary_service::{
+    NutritionSummaryService, NutritionTotals, UncountedReason, UncountedServing, UnreadableMeal,
+};
 use fewd_lib::services::person_service::PersonService;
 use fewd_lib::services::prompt_builder::PromptBuilder;
 use fewd_lib::services::recipe_adapter::{PersonAdaptOptions, RecipeAdapter};
@@ -35,6 +38,7 @@ fn test_person_dto(name: &str) -> CreatePersonDto {
         notes: None,
         drink_preferences: None,
         drink_dislikes: None,
+        ..Default::default()
     }
 }
 
@@ -112,6 +116,7 @@ async fn person_get_all_filters_inactive() {
         is_active: Some(false),
         drink_preferences: None,
         drink_dislikes: None,
+        ..Default::default()
     };
     PersonService::update(&db, person.id.clone(), update)
         .await
@@ -161,6 +166,7 @@ async fn person_update_partial_fields() {
         is_active: None,
         drink_preferences: None,
         drink_dislikes: None,
+        ..Default::default()
     };
     let updated = PersonService::update(&db, person.id, update).await.unwrap();
     assert_eq!(updated.name, "Alice Updated");
@@ -181,6 +187,7 @@ async fn person_invalid_birthdate_fails() {
         notes: None,
         drink_preferences: None,
         drink_dislikes: None,
+        ..Default::default()
     };
     let result = PersonService::create(&db, dto).await;
     assert!(result.is_err());
@@ -254,6 +261,7 @@ async fn person_find_active_by_name_returns_none_on_normalized_duplicates() {
             notes: None,
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         },
     )
     .await
@@ -289,6 +297,7 @@ async fn person_find_active_by_name_skips_inactive_rows() {
             is_active: Some(false),
             drink_preferences: None,
             drink_dislikes: None,
+            ..Default::default()
         },
     )
     .await
@@ -315,6 +324,7 @@ async fn person_json_fields_roundtrip() {
         notes: None,
         drink_preferences: None,
         drink_dislikes: None,
+        ..Default::default()
     };
     let person = PersonService::create(&db, dto).await.unwrap();
 
@@ -5803,4 +5813,634 @@ async fn drink_toggle_favorite_flips_the_stored_flag() {
         matches!(missing, sea_orm::DbErr::RecordNotFound(_)),
         "{missing:?}"
     );
+}
+
+// ─── Person nutrition targets ───────────────────────────────────
+
+#[tokio::test]
+async fn person_targets_round_trip() {
+    let db = setup_db().await;
+    let created = PersonService::create(
+        &db,
+        CreatePersonDto {
+            calorie_target: Some(2200),
+            protein_target_grams: Some(150),
+            ..test_person_dto("Alice")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(created.calorie_target, Some(2200));
+    assert_eq!(created.protein_target_grams, Some(150));
+    assert_eq!(created.carbs_target_grams, None);
+    assert_eq!(created.fat_target_grams, None);
+
+    let updated = PersonService::update(
+        &db,
+        created.id.clone(),
+        fewd_lib::dto::UpdatePersonDto {
+            carbs_target_grams: Some(Some(250)),
+            fat_target_grams: Some(Some(70)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.calorie_target, Some(2200));
+    assert_eq!(updated.protein_target_grams, Some(150));
+    assert_eq!(updated.carbs_target_grams, Some(250));
+    assert_eq!(updated.fat_target_grams, Some(70));
+
+    let stored = PersonService::get_by_id(&db, created.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored, updated);
+}
+
+#[tokio::test]
+async fn person_target_clears_with_explicit_null() {
+    let db = setup_db().await;
+    let created = PersonService::create(
+        &db,
+        CreatePersonDto {
+            calorie_target: Some(2000),
+            protein_target_grams: Some(100),
+            ..test_person_dto("Alice")
+        },
+    )
+    .await
+    .unwrap();
+
+    // An explicit null clears the calorie target; the absent protein field stays.
+    let dto: fewd_lib::dto::UpdatePersonDto =
+        serde_json::from_value(serde_json::json!({ "calorie_target": null })).unwrap();
+    let updated = PersonService::update(&db, created.id.clone(), dto)
+        .await
+        .unwrap();
+    assert_eq!(updated.calorie_target, None);
+    assert_eq!(updated.protein_target_grams, Some(100));
+
+    let stored = PersonService::get_by_id(&db, created.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.calorie_target, None);
+    assert_eq!(stored.protein_target_grams, Some(100));
+}
+
+#[tokio::test]
+async fn person_target_out_of_range_is_rejected() {
+    use fewd_lib::services::service_error::ServiceError;
+
+    let db = setup_db().await;
+    let person = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+
+    let message = |err: ServiceError| match err {
+        ServiceError::Validation(e) => e.to_string(),
+        other => panic!("expected a validation error, got {other:?}"),
+    };
+
+    for (calories, protein, carbs, fat, field) in [
+        (Some(0), None, None, None, "calorie_target"),
+        (Some(10001), None, None, None, "calorie_target"),
+        (None, Some(1001), None, None, "protein_target_grams"),
+        (None, Some(0), None, None, "protein_target_grams"),
+        (None, None, Some(0), None, "carbs_target_grams"),
+        (None, None, Some(1001), None, "carbs_target_grams"),
+        (None, None, None, Some(0), "fat_target_grams"),
+        (None, None, None, Some(1001), "fat_target_grams"),
+    ] {
+        let update = fewd_lib::dto::UpdatePersonDto {
+            calorie_target: calories.map(Some),
+            protein_target_grams: protein.map(Some),
+            carbs_target_grams: carbs.map(Some),
+            fat_target_grams: fat.map(Some),
+            ..Default::default()
+        };
+        let err = PersonService::update(&db, person.id.clone(), update)
+            .await
+            .unwrap_err();
+        let text = message(err);
+        assert!(text.starts_with(field), "{field}");
+        // The message holds for every caller, so it says nothing about
+        // how a target is cleared.
+        assert!(!text.contains("clear"), "{text}");
+
+        let create = CreatePersonDto {
+            calorie_target: calories,
+            protein_target_grams: protein,
+            carbs_target_grams: carbs,
+            fat_target_grams: fat,
+            ..test_person_dto("Bob")
+        };
+        let err = PersonService::create(&db, create).await.unwrap_err();
+        assert!(message(err).starts_with(field), "{field}");
+    }
+
+    // Nothing was written by the rejected calls.
+    let stored = PersonService::get_by_id(&db, person.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.calorie_target, None);
+    assert_eq!(PersonService::get_all(&db).await.unwrap().len(), 1);
+
+    // The bounds themselves are accepted.
+    let ok = PersonService::create(
+        &db,
+        CreatePersonDto {
+            calorie_target: Some(10000),
+            fat_target_grams: Some(1),
+            carbs_target_grams: Some(1000),
+            ..test_person_dto("Cy")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok.calorie_target, Some(10000));
+}
+
+// --- NutritionSummaryService Tests ---
+
+fn nutrition(
+    calories: Option<i32>,
+    protein: Option<i32>,
+    carbs: Option<i32>,
+    fat: Option<i32>,
+) -> fewd_lib::dto::NutritionDto {
+    fewd_lib::dto::NutritionDto {
+        calories,
+        protein_grams: protein,
+        carbs_grams: carbs,
+        fat_grams: fat,
+        notes: None,
+    }
+}
+
+async fn summary_recipe(
+    db: &DatabaseConnection,
+    name: &str,
+    nutrition_per_serving: Option<fewd_lib::dto::NutritionDto>,
+) -> fewd_lib::entities::recipe::Model {
+    RecipeService::create(
+        db,
+        CreateRecipeDto {
+            nutrition_per_serving,
+            ..test_recipe_dto(name)
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn summary_meal(
+    db: &DatabaseConnection,
+    date: &str,
+    meal_type: MealType,
+    servings: Vec<PersonServingDto>,
+) -> fewd_lib::entities::meal::Model {
+    MealService::create(
+        db,
+        CreateMealDto {
+            date: date.to_string(),
+            meal_type,
+            order_index: 0,
+            servings,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn day(s: &str) -> chrono::NaiveDate {
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+}
+
+#[tokio::test]
+async fn summary_scales_by_servings_count() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(
+        &db,
+        "Lasagna",
+        Some(nutrition(Some(400), Some(30), None, None)),
+    )
+    .await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &recipe.id, 0.5)],
+    )
+    .await;
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+        .await
+        .unwrap()
+        .days;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].person_id, alice.id);
+    assert_eq!(rows[0].date, day("2026-03-02"));
+    assert_eq!(rows[0].totals.calories, 200.0);
+    assert_eq!(rows[0].totals.protein_grams, 15.0);
+}
+
+#[tokio::test]
+async fn summary_sums_across_meals_in_a_day_per_person() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let bob = PersonService::create(&db, test_person_dto("Bob"))
+        .await
+        .unwrap();
+    let oats = summary_recipe(
+        &db,
+        "Oats",
+        Some(nutrition(Some(300), Some(10), Some(50), Some(5))),
+    )
+    .await;
+    let stew = summary_recipe(
+        &db,
+        "Stew",
+        Some(nutrition(Some(500), Some(40), Some(30), Some(20))),
+    )
+    .await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Breakfast,
+        vec![
+            recipe_serving(&alice.id, &oats.id, 1.0),
+            recipe_serving(&bob.id, &oats.id, 2.0),
+        ],
+    )
+    .await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &stew.id, 1.0)],
+    )
+    .await;
+    summary_meal(
+        &db,
+        "2026-03-03",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &stew.id, 1.0)],
+    )
+    .await;
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-03"), None)
+        .await
+        .unwrap()
+        .days;
+
+    let key: Vec<(String, chrono::NaiveDate)> =
+        rows.iter().map(|r| (r.person_id.clone(), r.date)).collect();
+    let mut expected = vec![
+        (alice.id.clone(), day("2026-03-02")),
+        (bob.id.clone(), day("2026-03-02")),
+        (alice.id.clone(), day("2026-03-03")),
+    ];
+    expected.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    assert_eq!(key, expected);
+    let alice_monday = rows
+        .iter()
+        .find(|r| r.person_id == alice.id && r.date == day("2026-03-02"))
+        .unwrap();
+    assert_eq!(alice_monday.totals.calories, 800.0);
+    assert_eq!(alice_monday.totals.protein_grams, 50.0);
+    assert_eq!(alice_monday.totals.carbs_grams, 80.0);
+    assert_eq!(alice_monday.totals.fat_grams, 25.0);
+    let bob_monday = rows.iter().find(|r| r.person_id == bob.id).unwrap();
+    assert_eq!(bob_monday.totals.calories, 600.0);
+}
+
+#[tokio::test]
+async fn summary_lists_recipe_without_nutrition_as_uncounted() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let bare = summary_recipe(&db, "Mystery", None).await;
+    let meal = summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Lunch,
+        vec![recipe_serving(&alice.id, &bare.id, 1.0)],
+    )
+    .await;
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+        .await
+        .unwrap()
+        .days;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].totals.calories, 0.0);
+    assert_eq!(
+        rows[0].uncounted,
+        vec![UncountedServing {
+            meal_id: meal.id,
+            meal_type: MealType::Lunch,
+            recipe_id: Some(bare.id),
+            reason: UncountedReason::RecipeHasNoNutrition,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn summary_counts_known_macros_and_flags_partial_nutrition() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let partial = summary_recipe(
+        &db,
+        "Partial",
+        Some(nutrition(Some(250), None, Some(10), Some(4))),
+    )
+    .await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Lunch,
+        vec![recipe_serving(&alice.id, &partial.id, 2.0)],
+    )
+    .await;
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+        .await
+        .unwrap()
+        .days;
+
+    assert_eq!(rows[0].totals.calories, 500.0);
+    assert_eq!(rows[0].totals.protein_grams, 0.0);
+    assert_eq!(rows[0].totals.carbs_grams, 20.0);
+    assert_eq!(rows[0].totals.fat_grams, 8.0);
+    assert_eq!(rows[0].uncounted.len(), 1);
+    assert_eq!(
+        rows[0].uncounted[0].reason,
+        UncountedReason::PartialNutrition {
+            missing: vec!["protein_grams"]
+        }
+    );
+}
+
+#[tokio::test]
+async fn summary_lists_adhoc_and_deleted_recipe_servings_as_uncounted() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let gone = summary_recipe(&db, "Gone", Some(nutrition(Some(100), None, None, None))).await;
+    let meal = summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![
+            recipe_serving(&alice.id, &gone.id, 1.0),
+            PersonServingDto::Adhoc {
+                person_id: alice.id.clone(),
+                adhoc_items: vec![],
+                notes: None,
+            },
+        ],
+    )
+    .await;
+    RecipeService::delete(&db, gone.id.clone()).await.unwrap();
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+        .await
+        .unwrap()
+        .days;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].totals, NutritionTotals::default());
+    assert_eq!(
+        rows[0].uncounted,
+        vec![
+            UncountedServing {
+                meal_id: meal.id.clone(),
+                meal_type: MealType::Dinner,
+                recipe_id: Some(gone.id),
+                reason: UncountedReason::RecipeMissing,
+            },
+            UncountedServing {
+                meal_id: meal.id,
+                meal_type: MealType::Dinner,
+                recipe_id: None,
+                reason: UncountedReason::AdhocItems,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn summary_filters_to_requested_people() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let bob = PersonService::create(&db, test_person_dto("Bob"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(&db, "Soup", Some(nutrition(Some(100), None, None, None))).await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![
+            recipe_serving(&alice.id, &recipe.id, 1.0),
+            recipe_serving(&bob.id, &recipe.id, 1.0),
+        ],
+    )
+    .await;
+
+    let only_bob = [bob.id.clone()];
+    let rows = NutritionSummaryService::summarize(
+        &db,
+        day("2026-03-02"),
+        day("2026-03-02"),
+        Some(&only_bob),
+    )
+    .await
+    .unwrap()
+    .days;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].person_id, bob.id);
+}
+
+#[tokio::test]
+async fn summary_survives_unreadable_servings_and_unreadable_nutrition() {
+    use sea_orm::ActiveModelTrait;
+
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(&db, "Soup", Some(nutrition(Some(100), None, None, None))).await;
+    let broken_meal = summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Lunch,
+        vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+    )
+    .await;
+    let mut active = broken_meal.into_active_model();
+    active.servings = Set("not json".to_string());
+    active.update(&db).await.unwrap();
+    let good_meal = summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+    )
+    .await;
+    let mut active = recipe.clone().into_active_model();
+    active.nutrition_per_serving = Set(Some("{not json".to_string()));
+    active.update(&db).await.unwrap();
+
+    let rows = NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+        .await
+        .unwrap()
+        .days;
+
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].totals, NutritionTotals::default());
+    assert_eq!(
+        rows[0].uncounted,
+        vec![UncountedServing {
+            meal_id: good_meal.id,
+            meal_type: MealType::Dinner,
+            recipe_id: Some(recipe.id),
+            reason: UncountedReason::RecipeHasNoNutrition,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn summary_reports_a_meal_with_unreadable_servings() {
+    use sea_orm::ActiveModelTrait;
+
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(&db, "Soup", Some(nutrition(Some(100), None, None, None))).await;
+    let lunch = summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Lunch,
+        vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+    )
+    .await;
+    let mut active = lunch.clone().into_active_model();
+    active.servings = Set("not json".to_string());
+    active.update(&db).await.unwrap();
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+    )
+    .await;
+
+    let summary =
+        NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+            .await
+            .unwrap();
+
+    assert_eq!(summary.days.len(), 1);
+    assert_eq!(summary.days[0].totals.calories, 100.0);
+    assert_eq!(
+        summary.unreadable_meals,
+        vec![UnreadableMeal {
+            meal_id: lunch.id,
+            date: day("2026-03-02"),
+            meal_type: MealType::Lunch,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn summary_has_no_unreadable_meals_when_all_parse() {
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(&db, "Soup", Some(nutrition(Some(100), None, None, None))).await;
+    summary_meal(
+        &db,
+        "2026-03-02",
+        MealType::Dinner,
+        vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+    )
+    .await;
+
+    let summary =
+        NutritionSummaryService::summarize(&db, day("2026-03-02"), day("2026-03-02"), None)
+            .await
+            .unwrap();
+
+    assert_eq!(summary.days.len(), 1);
+    assert!(summary.unreadable_meals.is_empty());
+}
+
+#[tokio::test]
+async fn summary_lists_non_positive_servings_count_as_uncounted() {
+    use sea_orm::ActiveModelTrait;
+
+    let db = setup_db().await;
+    let alice = PersonService::create(&db, test_person_dto("Alice"))
+        .await
+        .unwrap();
+    let recipe = summary_recipe(&db, "Soup", Some(nutrition(Some(400), None, None, None))).await;
+
+    for (index, count) in [0.0, -1.0].into_iter().enumerate() {
+        let date = format!("2026-03-0{}", index + 2);
+        let meal = summary_meal(
+            &db,
+            &date,
+            MealType::Dinner,
+            vec![recipe_serving(&alice.id, &recipe.id, 1.0)],
+        )
+        .await;
+        // The service rejects these counts on write, so the row is
+        // rewritten directly, as a row stored before that check would be.
+        let servings =
+            serde_json::to_string(&vec![recipe_serving(&alice.id, &recipe.id, count)]).unwrap();
+        let mut active = meal.clone().into_active_model();
+        active.servings = Set(servings);
+        active.update(&db).await.unwrap();
+
+        let summary = NutritionSummaryService::summarize(&db, day(&date), day(&date), None)
+            .await
+            .unwrap();
+
+        assert_eq!(summary.days.len(), 1, "count {count}");
+        assert_eq!(
+            summary.days[0].totals,
+            NutritionTotals::default(),
+            "count {count}"
+        );
+        assert_eq!(
+            summary.days[0].uncounted,
+            vec![UncountedServing {
+                meal_id: meal.id,
+                meal_type: MealType::Dinner,
+                recipe_id: Some(recipe.id.clone()),
+                reason: UncountedReason::InvalidServingsCount,
+            }],
+            "count {count}"
+        );
+    }
 }
