@@ -62,7 +62,7 @@ pub const MAX_LIST_RESULTS: usize = 500;
 
 #[derive(Clone)]
 pub struct FewdMcp {
-    db: Arc<DatabaseConnection>,
+    pub(super) db: Arc<DatabaseConnection>,
     urls: PublicUrls,
 }
 
@@ -1222,7 +1222,7 @@ impl ServerHandler for FewdMcp {
         ServerInfo::new(capabilities)
             .with_server_info(Implementation::new("fewd-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "fewd MCP: plan dinners and generate shopping lists. Canonical workflow: \
+                "fewd MCP: plan meals, prep sessions and shopping lists for the family. Canonical workflow: \
                  (1) DISCOVER family context — `get_family_overview` (or the \
                  `fewd://family/overview` resource) for diets/dislikes/favorites; \
                  `list_people` for structured fields. \
@@ -1266,6 +1266,9 @@ impl ServerHandler for FewdMcp {
                  Every meal, prep session and recipe result carries a `url`; adding \
                  `?person=<name>` (percent-encoded) to a meal link moves that person's \
                  serving to the top and keeps the others, and the links are for calendar events and messages. \
+                 The `plan_meals_with_prep` prompt walks breakfasts, lunches and \
+                 other meals through targets, a prep session and calendar events; \
+                 `weekly_dinner_plan` plans a week of dinners. \
                  All date inputs are YYYY-MM-DD.",
             )
     }

@@ -12,15 +12,18 @@
 //! The generated `prompt_router()` is `pub(crate)` so the `#[prompt_handler]`
 //! on `handler.rs`'s `ServerHandler` impl can reach it across modules.
 
+pub mod plan_meals_with_prep;
 pub mod weekly_dinner_plan;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{GetPromptResult, PromptMessage, Role};
-use rmcp::{prompt, prompt_router, ErrorData as McpError};
+use rmcp::service::RequestContext;
+use rmcp::{prompt, prompt_router, ErrorData as McpError, RoleServer};
 
-use super::handler::FewdMcp;
+use super::handler::{authenticated_person, FewdMcp};
 use super::schemas::errors::InputError;
-use super::schemas::WeeklyDinnerPlanArgs;
+use super::schemas::{PlanMealsWithPrepArgs, WeeklyDinnerPlanArgs};
+use crate::services::person_service::PersonService;
 
 #[prompt_router(vis = "pub(crate)")]
 impl FewdMcp {
@@ -76,6 +79,43 @@ impl FewdMcp {
         Ok(
             GetPromptResult::new(vec![PromptMessage::new_text(Role::User, body)])
                 .with_description("Weekly family dinner-planning workflow"),
+        )
+    }
+
+    /// Plan meals toward calorie and protein targets, with a batch-prep
+    /// session and calendar events that link to fewd pages. Validates the
+    /// arguments against the active people; see
+    /// [`plan_meals_with_prep::render`] for the body.
+    #[prompt(
+        name = "plan_meals_with_prep",
+        description = "Plan a few days of breakfasts and lunches (or any meal types) \
+            toward each person's calorie and protein targets, propose a batch-prep \
+            session, and write calendar events that link back to the meal and prep \
+            pages in fewd. Give the first and last day; leave people blank to plan \
+            for yourself."
+    )]
+    async fn plan_meals_with_prep(
+        &self,
+        Parameters(args): Parameters<PlanMealsWithPrepArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResult, McpError> {
+        let active = PersonService::get_all(&self.db).await.map_err(|err| {
+            tracing::error!(?err, "plan_meals_with_prep: failed to load people");
+            McpError::internal_error("failed to load family members", None)
+        })?;
+        let active_names: Vec<String> = active.into_iter().map(|p| p.name).collect();
+        // A request without an authenticated person is left for the model to
+        // resolve by asking, so the lookup failure is not an error here.
+        let signed_in = authenticated_person(&context)
+            .ok()
+            .map(|p| p.0.name.clone());
+        let request = plan_meals_with_prep::resolve(&args, &active_names, signed_in.as_deref())
+            .map_err(|message| McpError::invalid_params(message, None))?;
+        let body = plan_meals_with_prep::render(&request);
+
+        Ok(
+            GetPromptResult::new(vec![PromptMessage::new_text(Role::User, body)])
+                .with_description("Meal planning with a batch-prep session and calendar links"),
         )
     }
 }
