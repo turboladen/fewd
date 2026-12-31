@@ -53,6 +53,15 @@ impl PersonService {
             .await
     }
 
+    /// Returns the deactivated people, by name.
+    pub async fn get_inactive(db: &DatabaseConnection) -> Result<Vec<person::Model>, DbErr> {
+        Person::find()
+            .filter(person::Column::IsActive.eq(false))
+            .order_by_asc(person::Column::Name)
+            .all(db)
+            .await
+    }
+
     pub async fn get_by_id(
         db: &DatabaseConnection,
         id: String,

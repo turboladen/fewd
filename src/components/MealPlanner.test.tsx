@@ -436,3 +436,115 @@ describe('MealPlanner — delete a planned meal', () => {
     })
   })
 })
+
+describe('MealPlanner — saving a meal that carries a day-of note', () => {
+  it('sends the note it did not set back in the request body', async () => {
+    const alice = makePerson({ id: 'p1', name: 'Alice' })
+    const pasta = makeRecipe({ id: 'r-pasta', name: 'Pasta', servings: 4 })
+    const existingMeal = makeMeal({
+      id: 'm-existing',
+      date: MONDAY,
+      meal_type: 'Dinner',
+      order_index: 2,
+      servings: [{
+        food_type: 'recipe',
+        person_id: 'p1',
+        recipe_id: 'r-pasta',
+        servings_count: 4,
+        notes: null,
+        day_of_note: 'Reheat two squares for 90 seconds and add fruit',
+      }],
+    })
+    mockJson('GET', '/api/people', [alice])
+    mockJson('GET', '/api/recipes', [pasta])
+    mockJson('GET', MEALS_URL, [existingMeal])
+    mockJson('GET', '/api/meal-templates', [])
+
+    renderWithProviders(<MealPlanner />)
+    await waitFor(() => expect(screen.getAllByText(/Pasta/).length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByRole('button', { name: /Dinner/ })[0])
+    await screen.findByRole('button', { name: 'Save Changes' })
+
+    mockJson('PUT', '/api/meals/m-existing', existingMeal)
+    mockJson('GET', MEALS_URL, [existingMeal])
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    // The request body is the contract: the planner has no field for the
+    // note, so it must carry the stored value through untouched.
+    await waitFor(() => {
+      const put = vi.mocked(global.fetch).mock.calls.find(([, init]) => init?.method === 'PUT')
+      expect(put).toBeDefined()
+      const body = JSON.parse(String(put?.[1]?.body)) as { servings: PersonServing[] }
+      expect(body.servings).toEqual([expect.objectContaining({
+        recipe_id: 'r-pasta',
+        day_of_note: 'Reheat two squares for 90 seconds and add fruit',
+      })])
+    })
+  })
+})
+
+describe('MealPlanner — editing a serving that carries a day-of note', () => {
+  const NOTE = 'Reheat two squares for 90 seconds and add fruit'
+
+  async function openEditorFor(servingsCount: number) {
+    const alice = makePerson({ id: 'p1', name: 'Alice' })
+    const pasta = makeRecipe({ id: 'r-pasta', name: 'Pasta', servings: 4 })
+    const soup = makeRecipe({ id: 'r-soup', name: 'Soup', servings: 4 })
+    const existingMeal = makeMeal({
+      id: 'm-existing',
+      date: MONDAY,
+      meal_type: 'Dinner',
+      order_index: 2,
+      servings: [{
+        food_type: 'recipe',
+        person_id: 'p1',
+        recipe_id: 'r-pasta',
+        servings_count: servingsCount,
+        notes: null,
+        day_of_note: NOTE,
+      }],
+    })
+    mockJson('GET', '/api/people', [alice])
+    mockJson('GET', '/api/recipes', [pasta, soup])
+    mockJson('GET', MEALS_URL, [existingMeal])
+    mockJson('GET', '/api/meal-templates', [])
+
+    renderWithProviders(<MealPlanner />)
+    await waitFor(() => expect(screen.getAllByText(/Pasta/).length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByRole('button', { name: /Dinner/ })[0])
+    await screen.findByRole('button', { name: 'Save Changes' })
+    mockJson('PUT', '/api/meals/m-existing', existingMeal)
+    mockJson('GET', MEALS_URL, [existingMeal])
+    return existingMeal
+  }
+
+  async function savedServing(): Promise<PersonServing> {
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    let serving: PersonServing | undefined
+    await waitFor(() => {
+      const put = vi.mocked(global.fetch).mock.calls.find(([, init]) => init?.method === 'PUT')
+      expect(put).toBeDefined()
+      serving = (JSON.parse(String(put?.[1]?.body)) as { servings: PersonServing[] }).servings[0]
+    })
+    return serving as PersonServing
+  }
+
+  it("changing a serving's recipe drops its day-of note", async () => {
+    await openEditorFor(4)
+    const picker = screen.getByRole('combobox')
+    fireEvent.focus(picker)
+    fireEvent.click(await screen.findByRole('option', { name: 'Soup' }))
+
+    const serving = await savedServing()
+    expect(serving).toMatchObject({ recipe_id: 'r-soup' })
+    expect((serving as { day_of_note?: string }).day_of_note ?? null).toBeNull()
+  })
+
+  it("changing a serving's servings count keeps its day-of note", async () => {
+    await openEditorFor(4)
+    fireEvent.change(screen.getByTitle('Servings count'), { target: { value: '2' } })
+
+    const serving = await savedServing()
+    expect(serving).toMatchObject({ recipe_id: 'r-pasta', servings_count: 2, day_of_note: NOTE })
+  })
+})

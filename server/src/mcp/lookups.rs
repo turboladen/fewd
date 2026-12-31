@@ -3,7 +3,7 @@
 //! name), but the DB stores UUIDs; these tables translate in both directions
 //! without issuing N+1 queries across servings.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::DatabaseConnection;
 
@@ -41,6 +41,16 @@ pub(super) struct MealLookups {
     person_id_by_name: HashMap<String, String>,
     /// Lowercased recipe slug → recipe_id.
     recipe_id_by_slug: HashMap<String, String>,
+    /// Deactivated person_id → display name. Only the `*_including_inactive`
+    /// methods read it, so the meal tools never see these people.
+    inactive_person_names: HashMap<String, String>,
+    /// Lowercased deactivated person name → person_id.
+    inactive_person_id_by_name: HashMap<String, String>,
+    /// Every lowercased active person name, including ambiguous ones that
+    /// `person_id_by_name` drops.
+    active_name_keys: HashSet<String>,
+    /// Lowercased deactivated person names that two or more people share.
+    ambiguous_inactive_keys: HashSet<String>,
 }
 
 impl MealLookups {
@@ -65,21 +75,48 @@ impl MealLookups {
                 .map(|(id, slug, _name)| (slug_key(slug), id.clone())),
             "recipe_slug",
         );
+        let active_name_keys = people.iter().map(|(_, n)| person_name_key(n)).collect();
         let person_names = people.into_iter().collect();
         let recipe_info = recipes
             .into_iter()
             .map(|(id, slug, name)| (id, (slug, name)))
             .collect();
         Self {
+            active_name_keys,
+            ambiguous_inactive_keys: HashSet::new(),
             person_names,
             recipe_info,
             person_id_by_name,
             recipe_id_by_slug,
+            inactive_person_names: HashMap::new(),
+            inactive_person_id_by_name: HashMap::new(),
         }
+    }
+
+    /// Like [`from_people_and_recipes`](Self::from_people_and_recipes), with
+    /// deactivated people as well.
+    #[cfg(test)]
+    pub(super) fn from_all_people_and_recipes(
+        inactive_people: Vec<(String, String)>, // (id, display name)
+        people: Vec<(String, String)>,
+        recipes: Vec<(String, String, String)>,
+    ) -> Self {
+        let mut lookups = Self::from_people_and_recipes(people, recipes);
+        lookups.inactive_person_id_by_name = warn_and_collect_unambiguous(
+            inactive_people
+                .iter()
+                .map(|(id, name)| (person_name_key(name), id.clone())),
+            "inactive_person_name",
+        );
+        lookups.ambiguous_inactive_keys =
+            ambiguous_keys(inactive_people.iter().map(|(_, n)| person_name_key(n)));
+        lookups.inactive_person_names = inactive_people.into_iter().collect();
+        lookups
     }
 
     pub(super) async fn load(db: &DatabaseConnection) -> Result<Self, sea_orm::DbErr> {
         let people = PersonService::get_all(db).await?;
+        let inactive = PersonService::get_inactive(db).await?;
         let recipes = RecipeService::get_all(db).await?;
 
         let person_id_by_name = warn_and_collect_unambiguous(
@@ -92,6 +129,16 @@ impl MealLookups {
             recipes.iter().map(|r| (slug_key(&r.slug), r.id.clone())),
             "recipe_slug",
         );
+        let inactive_person_id_by_name = warn_and_collect_unambiguous(
+            inactive
+                .iter()
+                .map(|p| (person_name_key(&p.name), p.id.clone())),
+            "inactive_person_name",
+        );
+        let ambiguous_inactive_keys =
+            ambiguous_keys(inactive.iter().map(|p| person_name_key(&p.name)));
+        let active_name_keys = people.iter().map(|p| person_name_key(&p.name)).collect();
+        let inactive_person_names = inactive.into_iter().map(|p| (p.id, p.name)).collect();
         let person_names = people.into_iter().map(|p| (p.id, p.name)).collect();
         let recipe_info = recipes
             .into_iter()
@@ -102,6 +149,10 @@ impl MealLookups {
             recipe_info,
             person_id_by_name,
             recipe_id_by_slug,
+            inactive_person_names,
+            inactive_person_id_by_name,
+            active_name_keys,
+            ambiguous_inactive_keys,
         })
     }
 
@@ -109,6 +160,13 @@ impl MealLookups {
     /// deactivated since the meal was scheduled.
     pub(super) fn person_display_name(&self, id: &str) -> Option<&str> {
         self.person_names.get(id).map(String::as_str)
+    }
+
+    /// Display name for a person by id whether or not the person is active,
+    /// or `None` if no person has the id.
+    pub(super) fn person_name_including_inactive(&self, id: &str) -> Option<&str> {
+        self.person_display_name(id)
+            .or_else(|| self.inactive_person_names.get(id).map(String::as_str))
     }
 
     /// (slug, display name) for a recipe by id, or `None` if the recipe
@@ -127,6 +185,28 @@ impl MealLookups {
             .map(String::as_str)
     }
 
+    /// Resolve a person name to its UUID, preferring an active person and
+    /// falling back to a deactivated one. It is `None` when no person matches
+    /// or the name is ambiguous among the deactivated people.
+    pub(super) fn person_id_for_name_including_inactive(&self, name: &str) -> Option<&str> {
+        let key = person_name_key(name);
+        // A name any active person has never reaches the inactive people, even
+        // when it is ambiguous among the active ones and so resolves to nothing.
+        if self.active_name_keys.contains(&key) {
+            return self.person_id_for_name(name);
+        }
+        self.inactive_person_id_by_name
+            .get(key.as_str())
+            .map(String::as_str)
+    }
+
+    /// Whether the name is shared by two or more deactivated people.
+    /// It is false when an active person has the name too.
+    pub(super) fn is_ambiguous_inactive_name(&self, name: &str) -> bool {
+        let key = person_name_key(name);
+        !self.active_name_keys.contains(&key) && self.ambiguous_inactive_keys.contains(&key)
+    }
+
     /// Resolve a recipe slug (case- and whitespace-insensitive) to its UUID,
     /// or `None` if no recipe matches.
     pub(super) fn recipe_id_for_slug(&self, slug: &str) -> Option<&str> {
@@ -134,6 +214,18 @@ impl MealLookups {
             .get(slug_key(slug).as_str())
             .map(String::as_str)
     }
+}
+
+/// The keys that occur more than once.
+fn ambiguous_keys(keys: impl IntoIterator<Item = String>) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    for key in keys {
+        if !seen.insert(key.clone()) {
+            repeated.insert(key);
+        }
+    }
+    repeated
 }
 
 /// Collect `(normalized_key, id)` pairs into a `HashMap`, dropping any keys
@@ -176,7 +268,7 @@ fn warn_and_collect_unambiguous(
 #[cfg(test)]
 mod tests {
     use super::MealLookups;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     fn mk_lookups() -> MealLookups {
         let mut person_names = HashMap::new();
@@ -195,6 +287,10 @@ mod tests {
             recipe_info,
             person_id_by_name,
             recipe_id_by_slug,
+            inactive_person_names: HashMap::new(),
+            inactive_person_id_by_name: HashMap::new(),
+            active_name_keys: ["alice".to_string()].into(),
+            ambiguous_inactive_keys: HashSet::new(),
         }
     }
 
@@ -281,5 +377,37 @@ mod tests {
         assert_eq!(l.person_display_name("missing"), None);
         assert_eq!(l.recipe_display("r1"), Some(("carbonara", "Carbonara")));
         assert_eq!(l.recipe_display("missing"), None);
+    }
+
+    #[test]
+    fn inactive_people_resolve_only_through_the_including_inactive_methods() {
+        let lookups = MealLookups::from_all_people_and_recipes(
+            vec![("p2".into(), "Bob".into())],
+            vec![("p1".into(), "Alice".into())],
+            vec![],
+        );
+        assert_eq!(lookups.person_id_for_name("Bob"), None);
+        assert_eq!(lookups.person_display_name("p2"), None);
+        assert_eq!(
+            lookups.person_id_for_name_including_inactive("bob"),
+            Some("p2")
+        );
+        assert_eq!(lookups.person_name_including_inactive("p2"), Some("Bob"));
+        assert_eq!(
+            lookups.person_id_for_name_including_inactive("Alice"),
+            Some("p1")
+        );
+        assert_eq!(lookups.person_name_including_inactive("missing"), None);
+    }
+
+    #[test]
+    fn ambiguous_active_name_does_not_fall_through_to_an_inactive_person() {
+        let lookups = MealLookups::from_all_people_and_recipes(
+            vec![("p3".into(), "Sam".into())],
+            vec![("p1".into(), "Sam".into()), ("p2".into(), "sam".into())],
+            vec![],
+        );
+        assert_eq!(lookups.person_id_for_name_including_inactive("Sam"), None);
+        assert!(!lookups.is_ambiguous_inactive_name("Sam"));
     }
 }

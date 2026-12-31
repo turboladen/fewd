@@ -15,6 +15,8 @@ export type PersonServing =
     recipe_id: string
     servings_count: number
     notes: string | null
+    /** What to do at mealtime once the prep was done ahead; absent when unset. */
+    day_of_note?: string
   }
   | {
     food_type: 'adhoc'

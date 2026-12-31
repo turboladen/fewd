@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeUtc;
 use serde::{Deserialize, Serialize};
 
 /// Re-exported so callers can use `dto::MealType`; the canonical definition lives with
@@ -373,6 +374,15 @@ pub enum PersonServingDto {
         recipe_id: String,
         servings_count: f64,
         notes: Option<String>,
+        /// What to do at mealtime when the prep for this serving was done.
+        /// Absent from stored servings written without it, and blank reads as
+        /// absent.
+        #[serde(
+            default,
+            deserialize_with = "deserialize_prep",
+            skip_serializing_if = "Option::is_none"
+        )]
+        day_of_note: Option<String>,
     },
     #[serde(rename = "adhoc")]
     Adhoc {
@@ -418,6 +428,73 @@ pub struct UpdateMealTemplateDto {
 pub struct CreateFromMealDto {
     pub meal_id: String,
     pub name: String,
+}
+
+// ─── Prep Session DTOs ──────────────────────────────────────────
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PrepTaskInputDto {
+    pub text: String,
+    #[serde(default)]
+    pub duration_minutes: Option<i32>,
+    #[serde(default)]
+    pub recipe_id: Option<String>,
+    #[serde(default)]
+    pub meal_ids: Vec<String>,
+    #[serde(default)]
+    pub person_ids: Vec<String>,
+    #[serde(default)]
+    pub completed: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CreatePrepSessionDto {
+    pub date: String,
+    pub title: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub tasks: Vec<PrepTaskInputDto>,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct UpdatePrepSessionDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub notes: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<PrepTaskInputDto>>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PrepTaskDto {
+    pub id: String,
+    pub order_index: i32,
+    pub text: String,
+    pub duration_minutes: Option<i32>,
+    pub recipe_id: Option<String>,
+    pub meal_ids: Vec<String>,
+    pub person_ids: Vec<String>,
+    pub completed_at: Option<DateTimeUtc>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PrepSessionDto {
+    pub id: String,
+    pub date: String,
+    pub title: String,
+    pub notes: Option<String>,
+    pub skipped_at: Option<DateTimeUtc>,
+    pub tasks: Vec<PrepTaskDto>,
 }
 
 // ─── Shopping DTOs ──────────────────────────────────────────────
@@ -660,6 +737,57 @@ pub struct AiSuggestCocktailsDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn recipe_serving_note(stored: serde_json::Value) -> Option<String> {
+        let serving: PersonServingDto = serde_json::from_value(stored).expect("serving parses");
+        match serving {
+            PersonServingDto::Recipe { day_of_note, .. } => day_of_note,
+            other => panic!("expected a recipe serving, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stored_serving_without_day_of_note_still_parses() {
+        // A meal row written before the field existed has no such key.
+        let stored = serde_json::json!({
+            "food_type": "recipe",
+            "person_id": "p1",
+            "recipe_id": "r1",
+            "servings_count": 1.0,
+            "notes": null
+        });
+        assert_eq!(recipe_serving_note(stored), None);
+    }
+
+    #[test]
+    fn day_of_note_is_trimmed_and_blank_is_absent() {
+        let with = |note: serde_json::Value| {
+            serde_json::json!({
+                "food_type": "recipe",
+                "person_id": "p1",
+                "recipe_id": "r1",
+                "servings_count": 1.0,
+                "notes": null,
+                "day_of_note": note
+            })
+        };
+        assert_eq!(
+            recipe_serving_note(with(serde_json::json!("  reheat two squares  "))),
+            Some("reheat two squares".to_string())
+        );
+        assert_eq!(recipe_serving_note(with(serde_json::json!("   "))), None);
+        assert_eq!(recipe_serving_note(with(serde_json::Value::Null)), None);
+
+        let absent = PersonServingDto::Recipe {
+            person_id: "p1".into(),
+            recipe_id: "r1".into(),
+            servings_count: 1.0,
+            notes: None,
+            day_of_note: None,
+        };
+        let json = serde_json::to_value(&absent).unwrap();
+        assert!(json.get("day_of_note").is_none(), "{json}");
+    }
 
     fn update(body: serde_json::Value) -> UpdateRecipeDto {
         serde_json::from_value(body).expect("update body deserializes")

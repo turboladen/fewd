@@ -697,6 +697,7 @@ mod tests {
             recipe_id: recipe_id.into(),
             servings_count: 1.0,
             notes: notes.map(str::to_string),
+            day_of_note: None,
         }
     }
 

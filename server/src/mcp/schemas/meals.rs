@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{CreateMealDto, MealType, PersonServingDto, UpdateMealDto};
+use crate::dto::{deserialize_prep, CreateMealDto, MealType, PersonServingDto, UpdateMealDto};
 use crate::entities::meal;
 
 use crate::mcp::lookups::{normalize_slug, MealLookups};
@@ -25,6 +25,8 @@ pub enum ServingOut {
         recipe_name: String,
         servings_count: f64,
         notes: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        day_of_note: Option<String>,
     },
     Adhoc {
         person_name: String,
@@ -110,6 +112,13 @@ pub enum ServingInput {
         servings_count: f64,
         #[serde(default)]
         notes: Option<String>,
+        /// What to do at mealtime once this serving's prep was done ahead, such
+        /// as "reheat two squares for 90 seconds and add fruit". Set it only
+        /// for make-ahead food; omit it otherwise. A blank value counts as
+        /// omitted. `update_meal` replaces servings whole, so a serving sent
+        /// without `day_of_note` loses the note it had.
+        #[serde(default, deserialize_with = "deserialize_prep")]
+        day_of_note: Option<String>,
     },
     Adhoc {
         /// Must match an active family member's name (case-insensitive).
@@ -157,6 +166,7 @@ fn serving_out(meal_id: &str, s: PersonServingDto, lookups: &MealLookups) -> Ser
             recipe_id,
             servings_count,
             notes,
+            day_of_note,
         } => {
             let person_name = resolve_person_name(meal_id, &person_id, lookups);
             let (recipe_slug, recipe_name) = resolve_recipe_info(meal_id, &recipe_id, lookups);
@@ -166,6 +176,7 @@ fn serving_out(meal_id: &str, s: PersonServingDto, lookups: &MealLookups) -> Ser
                 recipe_name,
                 servings_count,
                 notes,
+                day_of_note,
             }
         }
         PersonServingDto::Adhoc {
@@ -337,6 +348,7 @@ fn serving_input_to_dto(
             recipe_slug,
             servings_count,
             notes,
+            day_of_note,
         } => {
             let person_id = resolve_person(number, &person_name, lookups)?;
             let recipe_id = resolve_recipe(number, &recipe_slug, lookups)?;
@@ -345,6 +357,7 @@ fn serving_input_to_dto(
                 recipe_id,
                 servings_count,
                 notes,
+                day_of_note,
             })
         }
         ServingInput::Adhoc {
@@ -450,6 +463,7 @@ mod tests {
                 recipe_slug: "carbonara".into(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         };
         let dto = create_meal_input_to_dto(input, &mk_lookups()).unwrap();
@@ -468,6 +482,7 @@ mod tests {
                 recipe_slug: "ghost-recipe".into(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         };
         let err = create_meal_input_to_dto(input, &mk_lookups()).unwrap_err();
@@ -491,6 +506,7 @@ mod tests {
             recipe_slug: recipe_slug.into(),
             servings_count: 1.0,
             notes: None,
+            day_of_note: None,
         }
     }
 
@@ -555,6 +571,7 @@ mod tests {
                 recipe_slug: "carbonara".into(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }],
         };
         let err = create_meal_input_to_dto(input, &mk_lookups()).unwrap_err();
@@ -614,6 +631,7 @@ mod tests {
                 recipe_slug: "carbonara".into(),
                 servings_count: -1.0,
                 notes: None,
+                day_of_note: None,
             }],
         };
         let err = create_meal_input_to_dto(input, &mk_lookups()).unwrap_err();
@@ -632,6 +650,7 @@ mod tests {
                 recipe_slug: "carbonara".into(),
                 servings_count: f64::NAN,
                 notes: None,
+                day_of_note: None,
             }],
         };
         assert!(create_meal_input_to_dto(input, &mk_lookups()).is_err());
@@ -737,6 +756,7 @@ mod tests {
                 recipe_id: "dangling-recipe-id".into(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }])
             .unwrap(),
             created_at: Utc::now(),
@@ -777,6 +797,7 @@ mod tests {
                 recipe_id: "rid".into(),
                 servings_count: 1.0,
                 notes: None,
+                day_of_note: None,
             }])
             .unwrap(),
             created_at: Utc::now(),
@@ -816,6 +837,7 @@ mod tests {
                     recipe_slug: "carbonara".into(),
                     servings_count: 1.0,
                     notes: None,
+                    day_of_note: None,
                 },
                 ServingInput::Adhoc {
                     person_name: "Alice".into(),

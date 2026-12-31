@@ -22,6 +22,7 @@ use crate::services::meal_service::MealService;
 use crate::services::normalize::person_name_key;
 use crate::services::nutrition_summary_service::NutritionSummaryService;
 use crate::services::person_service::PersonService;
+use crate::services::prep_session_service::PrepSessionService;
 use crate::services::printable_service::{self, PersonNameMap};
 use crate::services::recipe_import_service::{ImportError, RecipeImportService};
 use crate::services::recipe_service::{RecipeService, SearchFilters};
@@ -32,15 +33,17 @@ use crate::services::shopping_service::ShoppingService;
 use super::lookups::{normalize_slug, MealLookups};
 use super::schemas::errors::{variant_error_message, InputError, ResolveError};
 use super::schemas::{
-    adapt_recipe_input_to_spec, create_meal_input_to_dto, create_recipe_input_to_dto,
-    day_nutrition_to_out, diet_tags_payload, favorite_recipe_input_to_dto, meal_to_brief,
-    person_to_prefs, rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full,
-    render_diet_tags_markdown, render_family_overview, shopping_item_from_dto, unreadable_meal_out,
-    update_meal_input_to_dto, update_person_input_to_dto, update_recipe_input_to_dto,
-    AdaptRecipeInput, CreateMealError, CreateMealInput, CreateRecipeInput, DateRangeParams,
-    DeleteMealInput, EmptyParams, FavoriteRecipeInput, GetRecipeParams, NutritionSummaryOut,
-    NutritionSummaryParams, PrintableInput, RateRecipeInput, ReadRecipePageInput, RecipePageOut,
-    SearchRecipesParams, UnrateRecipeInput, UpdateMealInput, UpdatePersonInput, UpdateRecipeInput,
+    adapt_recipe_input_to_spec, create_meal_input_to_dto, create_prep_session_input_to_dto,
+    create_recipe_input_to_dto, day_nutrition_to_out, diet_tags_payload,
+    favorite_recipe_input_to_dto, meal_to_brief, person_to_prefs, prep_session_to_out,
+    rate_recipe_input_to_dto, recipe_to_brief, recipe_to_full, render_diet_tags_markdown,
+    render_family_overview, shopping_item_from_dto, unreadable_meal_out, update_meal_input_to_dto,
+    update_person_input_to_dto, update_prep_session_input_to_dto, update_recipe_input_to_dto,
+    AdaptRecipeInput, CreateMealError, CreateMealInput, CreatePrepSessionInput, CreateRecipeInput,
+    DateRangeParams, DeleteMealInput, EmptyParams, FavoriteRecipeInput, GetRecipeParams,
+    NutritionSummaryOut, NutritionSummaryParams, PrepSessionIdInput, PrintableInput,
+    RateRecipeInput, ReadRecipePageInput, RecipePageOut, SearchRecipesParams, UnrateRecipeInput,
+    UpdateMealInput, UpdatePersonInput, UpdatePrepSessionInput, UpdateRecipeInput,
 };
 use super::AuthenticatedPerson;
 
@@ -267,6 +270,29 @@ impl FewdMcp {
         Ok(found.ok_or_else(|| {
             tool_user_error(ResolveError::UnknownRecipe(raw_slug.to_string()).to_string())
         }))
+    }
+
+    /// Check that every meal id the tasks name exists. Returns the tool error
+    /// for the first unknown id.
+    async fn check_prep_meal_ids(
+        &self,
+        tasks: &[crate::dto::PrepTaskInputDto],
+    ) -> Result<Option<CallToolResult>, McpError> {
+        let mut seen = HashSet::new();
+        for id in tasks.iter().flat_map(|t| &t.meal_ids) {
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            let found = MealService::get_by_id(&self.db, id.clone())
+                .await
+                .map_err(db_error)?;
+            if found.is_none() {
+                return Ok(Some(tool_user_error(
+                    ResolveError::UnknownMeal(id.clone()).to_string(),
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// Resolve a recipe's stored `parent_recipe_id` into the slug callers
@@ -775,7 +801,7 @@ impl FewdMcp {
 
     #[tool(
         name = "create_meal",
-        description = "Schedule a planned meal — call AFTER `list_meals` (to confirm the slot is empty) and `search_recipes` / `get_recipe` (to find the slug). Each serving assigns one family member to either an existing recipe (by slug) or an ad-hoc ingredient list. Unknown names or slugs return a clear error so the caller can retry with corrected values. Returns the created meal with slugs/names resolved. Example: {\"date\":\"2026-05-25\",\"meal_type\":\"Dinner\",\"servings\":[{\"kind\":\"recipe\",\"person_name\":\"Steve\",\"recipe_slug\":\"beef-taco-bowls\",\"servings_count\":1.0}]}",
+        description = "Schedule a planned meal — call AFTER `list_meals` (to confirm the slot is empty) and `search_recipes` / `get_recipe` (to find the slug). Each serving assigns one family member to either an existing recipe (by slug) or an ad-hoc ingredient list; a recipe serving can carry a make-ahead `day_of_note`. Unknown names or slugs return a clear error so the caller can retry with corrected values. Returns the created meal with slugs/names resolved. Example: {\"date\":\"2026-05-25\",\"meal_type\":\"Dinner\",\"servings\":[{\"kind\":\"recipe\",\"person_name\":\"Steve\",\"recipe_slug\":\"beef-taco-bowls\",\"servings_count\":1.0}]}",
         input_schema = rmcp::handler::server::common::schema_for_type::<CreateMealInput>()
     )]
     async fn create_meal(
@@ -869,6 +895,228 @@ impl FewdMcp {
             .map_err(db_error)?;
         tool_json_result(&serde_json::json!({ "deleted": brief }))
     }
+    #[tool(
+        name = "create_prep_session",
+        description = "Schedule a prep session — a dated batch-cooking block with ordered tasks — AFTER the meals it serves exist (`create_meal`). Interleave tasks across recipes in the order to do them, such as chopping for two recipes together, rather than one recipe at a time. Tie each task to a `recipe_slug` (from `search_recipes`), the `meal_ids` it covers (from `list_meals`; a task with none counts toward no meal) and the `person_names` it is for (from `list_people`). Then set each covered serving's `day_of_note` with `update_meal`, so the day-of reheat step is on the meal. An unknown meal id, recipe slug or person name returns an error pointing at the tool that lists valid values. Returns the stored session with slugs and names resolved. Example: {\"date\":\"2026-06-07\",\"title\":\"Sunday prep\",\"tasks\":[{\"text\":\"Brown the beef\",\"duration_minutes\":15,\"recipe_slug\":\"beef-taco-bowls\",\"meal_ids\":[\"6f1c2a52-8d3e-4b7a-9c10-2e5f4a8b7d31\"],\"person_names\":[\"Steve\"]}]}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<CreatePrepSessionInput>()
+    )]
+    async fn create_prep_session(
+        &self,
+        input: LenientParameters<CreatePrepSessionInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("create_prep_session") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let dto = match create_prep_session_input_to_dto(input, &lookups) {
+            Ok(v) => v,
+            Err(e) => return Ok(tool_user_error(e.to_string())),
+        };
+        if let Some(err) = self.check_prep_meal_ids(&dto.tasks).await? {
+            return Ok(err);
+        }
+        let created = match PrepSessionService::create(&self.db, dto).await {
+            Ok(session) => session,
+            Err(e) => return service_error(e),
+        };
+        tool_json_result(&prep_session_to_out(&created, &lookups))
+    }
+
+    #[tool(
+        name = "get_prep_session",
+        description = "Read one prep session with its tasks — call AFTER `list_prep_sessions` returned the `id`, when the user asks what is left to do or what a task covers. Returns the date, title, notes, whether it was skipped, and each task in order with its id, recipe slug, meal ids, person names, duration and completion. An unknown `id` returns an error pointing at `list_prep_sessions`. Example: {\"id\":\"0b0c1d52-7a3e-4f0e-9d1b-2f6f1d7a9c10\"}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<PrepSessionIdInput>()
+    )]
+    async fn get_prep_session(
+        &self,
+        input: LenientParameters<PrepSessionIdInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("get_prep_session") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let Some(session) = PrepSessionService::get_by_id(&self.db, &input.id)
+            .await
+            .map_err(service_failure)?
+        else {
+            return Ok(tool_user_error(
+                ResolveError::UnknownPrepSession(input.id).to_string(),
+            ));
+        };
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        tool_json_result(&prep_session_to_out(&session, &lookups))
+    }
+
+    #[tool(
+        name = "list_prep_sessions",
+        description = "Check which prep sessions are scheduled — call BEFORE `create_prep_session` to avoid a duplicate, and to find the `id` that `get_prep_session`, `update_prep_session` and `delete_prep_session` take. Returns every session in an inclusive date range, by date, each with its tasks, so one call shows what is done and what is left. Example: {\"start_date\":\"2026-06-01\",\"end_date\":\"2026-06-07\"}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<DateRangeParams>()
+    )]
+    async fn list_prep_sessions(
+        &self,
+        params: LenientParameters<DateRangeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let params = match params.into_tool_input("list_prep_sessions") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        if let Err(e) = params.validate() {
+            return Ok(tool_user_error(e.to_string()));
+        }
+        // `validate` has already checked that both dates parse.
+        let (start, end) = match (
+            chrono::NaiveDate::parse_from_str(&params.start_date, "%Y-%m-%d"),
+            chrono::NaiveDate::parse_from_str(&params.end_date, "%Y-%m-%d"),
+        ) {
+            (Ok(start), Ok(end)) => (start, end),
+            _ => return Err(internal_error("validated dates failed to parse".into())),
+        };
+        let sessions = match PrepSessionService::list_for_date_range(&self.db, start, end).await {
+            Ok(v) => v,
+            Err(e) => return service_error(e),
+        };
+        if let Some(err) = enforce_list_cap(
+            "list_prep_sessions",
+            sessions.len(),
+            "Narrow start_date / end_date to a smaller window.",
+        ) {
+            return Ok(err);
+        }
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let out: Vec<_> = sessions
+            .iter()
+            .map(|s| prep_session_to_out(s, &lookups))
+            .collect();
+        tool_json_result(&out)
+    }
+
+    #[tool(
+        name = "update_prep_session",
+        description = "Revise a prep session when the user reports progress, skips it, or changes its date, title, notes or plan — call `list_prep_sessions` or `get_prep_session` FIRST for the `id` and task ids. To record progress, send `complete_task_ids` (or `reopen_task_ids` to undo): only those tasks change, so never resend the task list for this. `tasks` REPLACES the whole list and is for changing the plan: every task kept must be resent with its `recipe_slug`, `meal_ids`, `person_names` and `duration_minutes`, or those links are lost, and every task gets a new id. Do not combine `tasks` with either id list. `skipped` true marks the session skipped and false brings it back. Omitted fields are unchanged, and `notes` cannot be cleared. An unknown `id`, task id, meal id, recipe slug or person name returns an error pointing at the tool that lists valid values, and a rejected call changes nothing. Returns the session as it stands. Example: {\"id\":\"0b0c1d52-7a3e-4f0e-9d1b-2f6f1d7a9c10\",\"complete_task_ids\":[\"5d1c0a9e-3b7f-4c2a-8e61-9a4f2b7d0c33\",\"c8e2f4b1-6a90-4d57-b3e8-1f0a7c5d9e42\"]}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<UpdatePrepSessionInput>()
+    )]
+    async fn update_prep_session(
+        &self,
+        input: LenientParameters<UpdatePrepSessionInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut input = match input.into_tool_input("update_prep_session") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let Some(existing) = PrepSessionService::get_by_id(&self.db, &input.id)
+            .await
+            .map_err(service_failure)?
+        else {
+            return Ok(tool_user_error(
+                ResolveError::UnknownPrepSession(input.id).to_string(),
+            ));
+        };
+        let complete_ids = input.complete_task_ids.take().unwrap_or_default();
+        let reopen_ids = input.reopen_task_ids.take().unwrap_or_default();
+        if input.tasks.is_some() && !(complete_ids.is_empty() && reopen_ids.is_empty()) {
+            return Ok(tool_user_error(
+                InputError::TaskIdsWithNewTaskList.to_string(),
+            ));
+        }
+        if let Some(id) = complete_ids.iter().find(|id| reopen_ids.contains(id)) {
+            return Ok(tool_user_error(
+                InputError::TaskIdInBothLists(id.clone()).to_string(),
+            ));
+        }
+        // Every id is checked before anything is written, so a bad id
+        // changes nothing.
+        if let Some(id) = complete_ids
+            .iter()
+            .chain(&reopen_ids)
+            .find(|id| !existing.tasks.iter().any(|t| &t.id == *id))
+        {
+            return Ok(tool_user_error(
+                ResolveError::UnknownPrepTask {
+                    id: id.clone(),
+                    session_id: existing.id.clone(),
+                }
+                .to_string(),
+            ));
+        }
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let (id, dto) = match update_prep_session_input_to_dto(input, &lookups) {
+            Ok(v) => v,
+            Err(e) => return Ok(tool_user_error(e.to_string())),
+        };
+        if let Some(tasks) = &dto.tasks {
+            if let Some(err) = self.check_prep_meal_ids(tasks).await? {
+                return Ok(err);
+            }
+        }
+        let changes_session = dto.date.is_some()
+            || dto.title.is_some()
+            || dto.notes.is_some()
+            || dto.skipped.is_some()
+            || dto.tasks.is_some();
+        let mut updated = existing;
+        if changes_session {
+            updated = match PrepSessionService::update(&self.db, id.clone(), dto).await {
+                Ok(session) => session,
+                Err(e) => return service_error(e),
+            };
+        }
+        for (ids, completed) in [(&complete_ids, true), (&reopen_ids, false)] {
+            for task_id in ids {
+                if let Err(e) =
+                    PrepSessionService::set_task_completed(&self.db, task_id, completed).await
+                {
+                    return service_error(e);
+                }
+            }
+        }
+        if !(complete_ids.is_empty() && reopen_ids.is_empty()) {
+            updated = match PrepSessionService::get_by_id(&self.db, &id)
+                .await
+                .map_err(service_failure)?
+            {
+                Some(session) => session,
+                None => {
+                    return Ok(tool_user_error(
+                        ResolveError::UnknownPrepSession(id).to_string(),
+                    ))
+                }
+            };
+        }
+        tool_json_result(&prep_session_to_out(&updated, &lookups))
+    }
+
+    #[tool(
+        name = "delete_prep_session",
+        description = "Remove a prep session and its tasks when the user cancels it for good — call `list_prep_sessions` FIRST for the `id`. To keep the session but not do it, `update_prep_session` with `skipped` instead. Deletion is permanent. An unknown `id` returns an error pointing at `list_prep_sessions`. Returns `{\"deleted\": <the session as it was>}`. Example: {\"id\":\"0b0c1d52-7a3e-4f0e-9d1b-2f6f1d7a9c10\"}",
+        input_schema = rmcp::handler::server::common::schema_for_type::<PrepSessionIdInput>()
+    )]
+    async fn delete_prep_session(
+        &self,
+        input: LenientParameters<PrepSessionIdInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let input = match input.into_tool_input("delete_prep_session") {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let Some(session) = PrepSessionService::get_by_id(&self.db, &input.id)
+            .await
+            .map_err(service_failure)?
+        else {
+            return Ok(tool_user_error(
+                ResolveError::UnknownPrepSession(input.id).to_string(),
+            ));
+        };
+        // The output is built before the delete so it can still resolve the
+        // tasks' recipe and person names.
+        let lookups = MealLookups::load(&self.db).await.map_err(db_error)?;
+        let out = prep_session_to_out(&session, &lookups);
+        if let Err(e) = PrepSessionService::delete(&self.db, input.id).await {
+            return service_error(e);
+        }
+        tool_json_result(&serde_json::json!({ "deleted": out }))
+    }
+
     #[tool(
         name = "get_nutrition_summary",
         description = "Check a plan against each person's daily targets — call AFTER `create_meal` or `update_meal`, over the dates just planned. Returns an object with \"days\" and \"unreadable_meals\". \"days\" has one row per person and day with servings, adding up the planned calories, protein, carbs and fat (recipe nutrition per serving times each serving's `servings_count`), the person's targets, and what remains of each target (negative means over). Each row also lists the servings that could not be fully counted, such as recipes without nutrition and ad-hoc items, so a total that looks low can be explained. \"unreadable_meals\" names meals whose stored servings could not be read: their servings are in nobody's totals, so treat the days they fall on as incomplete (it is an empty array when every meal could be read). Days with no servings produce no row. Targets are set with `update_person`; names come from `list_people`. Example: {\"start_date\":\"2026-05-25\",\"end_date\":\"2026-05-31\",\"person_names\":[\"Steve\"]}",
@@ -982,6 +1230,12 @@ impl ServerHandler for FewdMcp {
                  To check the plan against each person's daily targets, \
                  `get_nutrition_summary` totals the planned calories and macros per \
                  person and day, after any `create_meal` or `update_meal`. \
+                 To batch-cook for the scheduled meals, `create_prep_session` \
+                 schedules a prep session of ordered tasks tied to recipes, meals \
+                 and people; `list_prep_sessions` finds it by date, \
+                 `get_prep_session` reads one, `update_prep_session` revises it or \
+                 records the progress the user reports, and `delete_prep_session` \
+                 removes one. \
                  (5) SHOP — `get_shopping_list` over the date range produces the \
                  consolidated grocery list. \
                  (6) PRINT — `get_meal_planner_printable` is the finishing step \
@@ -1146,6 +1400,15 @@ fn service_error(err: ServiceError) -> Result<CallToolResult, McpError> {
     match err {
         ServiceError::Validation(e) => Ok(tool_user_error(e.to_string())),
         ServiceError::Database(e) => Err(db_error(e)),
+    }
+}
+
+/// Report a service failure on a read that has no input to blame as a
+/// protocol error.
+fn service_failure(err: ServiceError) -> McpError {
+    match err {
+        ServiceError::Validation(e) => internal_error(e.to_string()),
+        ServiceError::Database(e) => db_error(e),
     }
 }
 
@@ -2187,6 +2450,116 @@ mod tests {
         }
     }
 
+    // The note stored on the first serving of a meal, read back from the
+    // database rather than from a tool result.
+    async fn stored_day_of_note(mcp: &FewdMcp, meal_id: &str) -> Option<String> {
+        let stored = MealService::get_by_id(&mcp.db, meal_id.to_string())
+            .await
+            .expect("read")
+            .expect("exists");
+        let servings: Vec<crate::dto::PersonServingDto> =
+            serde_json::from_str(&stored.servings).expect("stored servings parse");
+        match &servings[0] {
+            crate::dto::PersonServingDto::Recipe { day_of_note, .. } => day_of_note.clone(),
+            other => panic!("expected a recipe serving, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_meal_stores_day_of_note_and_returns_it() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+
+        let (result, stored) = create_meal_with(
+            &mcp,
+            serde_json::json!([{
+                "kind": "recipe",
+                "person_name": "Alice",
+                "recipe_slug": a.slug,
+                "day_of_note": "  Reheat two squares for 90 seconds and add fruit  "
+            }]),
+        )
+        .await;
+        let result = result.expect("create_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(stored, 1);
+        let returned = tool_result_json(&result);
+        assert_eq!(
+            returned["servings"][0]["day_of_note"],
+            "Reheat two squares for 90 seconds and add fruit"
+        );
+        assert_eq!(
+            stored_day_of_note(&mcp, returned["id"].as_str().expect("id")).await,
+            Some("Reheat two squares for 90 seconds and add fruit".to_string())
+        );
+        // The stored JSON itself holds the trimmed text, not just its parsed form.
+        let row = MealService::get_by_id(&mcp.db, returned["id"].as_str().expect("id").to_string())
+            .await
+            .expect("read")
+            .expect("exists");
+        assert!(
+            row.servings
+                .contains("\"day_of_note\":\"Reheat two squares for 90 seconds and add fruit\""),
+            "{}",
+            row.servings
+        );
+    }
+
+    #[tokio::test]
+    async fn update_meal_sets_and_clears_day_of_note() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        assert_eq!(stored_day_of_note(&mcp, &meal.id).await, None);
+
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({
+                "id": meal.id,
+                "servings": [{
+                    "kind": "recipe",
+                    "person_name": "Alice",
+                    "recipe_slug": a.slug,
+                    "day_of_note": "Warm in the oven"
+                }]
+            }),
+        )
+        .await
+        .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            tool_result_json(&result)["servings"][0]["day_of_note"],
+            "Warm in the oven"
+        );
+        assert_eq!(
+            stored_day_of_note(&mcp, &meal.id).await,
+            Some("Warm in the oven".to_string())
+        );
+
+        // Servings replace whole, so sending them again without the note
+        // removes it.
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({
+                "id": meal.id,
+                "servings": [{
+                    "kind": "recipe",
+                    "person_name": "Alice",
+                    "recipe_slug": a.slug
+                }]
+            }),
+        )
+        .await
+        .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        assert!(tool_result_json(&result)["servings"][0]
+            .get("day_of_note")
+            .is_none());
+        assert_eq!(stored_day_of_note(&mcp, &meal.id).await, None);
+    }
+
     #[tokio::test]
     async fn update_meal_leaves_omitted_fields_unchanged() {
         let mcp = setup_test_mcp().await;
@@ -3167,6 +3540,7 @@ mod tests {
                     recipe_id: recipe.id,
                     servings_count: 0.3345,
                     notes: None,
+                    day_of_note: None,
                 }],
             },
         )
@@ -5285,6 +5659,29 @@ mod tests {
     }
 
     #[test]
+    fn create_prep_session_example_links_its_task_to_a_meal() {
+        let tools = FewdMcp::tool_router().list_all();
+        let tool = tools
+            .iter()
+            .find(|t| t.name == "create_prep_session")
+            .expect("create_prep_session tool exists");
+        let desc = tool.description.as_deref().unwrap_or("");
+        let (_, example) = desc
+            .rsplit_once("Example: ")
+            .expect("description ends with an example");
+        let input: CreatePrepSessionInput =
+            serde_json::from_str(example.trim()).expect("example deserializes");
+        assert!(!input.tasks.is_empty(), "the example has a task");
+        for task in &input.tasks {
+            assert!(
+                !task.meal_ids.is_empty(),
+                "example task {:?} has no meal_ids, so it would serve no meal",
+                task.text
+            );
+        }
+    }
+
+    #[test]
     fn every_parameterized_tool_declares_a_non_empty_input_schema() {
         // The rmcp `#[tool]` macro only derives an input schema from a
         // literal `Parameters<T>` ident in the signature, so a
@@ -6329,5 +6726,795 @@ mod tests {
             ops.sort_unstable();
             assert_eq!(ops, ["add", "remove", "replace"]);
         }
+    }
+
+    // ─── Prep session tools ─────────────────────────────────────────
+
+    async fn prep_call<I, F, Fut>(
+        args: serde_json::Value,
+        call: F,
+    ) -> Result<CallToolResult, McpError>
+    where
+        I: DeserializeOwned,
+        F: FnOnce(LenientParameters<I>) -> Fut,
+        Fut: std::future::Future<Output = Result<CallToolResult, McpError>>,
+    {
+        let obj = args.as_object().expect("object args").clone();
+        call(LenientParameters::<I>::extract(Some(obj))).await
+    }
+
+    async fn create_prep_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        prep_call(args, |p| mcp.create_prep_session(p)).await
+    }
+
+    async fn update_prep_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        prep_call(args, |p| mcp.update_prep_session(p)).await
+    }
+
+    async fn get_prep_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        prep_call(args, |p| mcp.get_prep_session(p)).await
+    }
+
+    async fn list_prep_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        prep_call(args, |p| mcp.list_prep_sessions(p)).await
+    }
+
+    async fn delete_prep_with(
+        mcp: &FewdMcp,
+        args: serde_json::Value,
+    ) -> Result<CallToolResult, McpError> {
+        prep_call(args, |p| mcp.delete_prep_session(p)).await
+    }
+
+    // Create a session on `date` with two tasks and return the tool's JSON.
+    async fn seed_prep_session(mcp: &FewdMcp, date: &str) -> serde_json::Value {
+        let result = create_prep_with(
+            mcp,
+            serde_json::json!({
+                "date": date,
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef"}, {"text": "Chop the onions"}]
+            }),
+        )
+        .await
+        .expect("create_prep_session returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        tool_result_json(&result)
+    }
+
+    async fn stored_prep_session(mcp: &FewdMcp, id: &str) -> Option<crate::dto::PrepSessionDto> {
+        PrepSessionService::get_by_id(&mcp.db, id)
+            .await
+            .expect("read prep session")
+    }
+
+    #[tokio::test]
+    async fn create_prep_session_returns_the_stored_session() {
+        let mcp = setup_test_mcp().await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        assert_eq!(session["date"], "2026-06-07");
+        assert_eq!(session["title"], "Sunday prep");
+        assert_eq!(session["skipped"], false);
+        let tasks = session["tasks"].as_array().expect("tasks");
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0]["text"], "Brown the beef");
+        assert_eq!(tasks[1]["order_index"], 1);
+        assert_eq!(tasks[0]["completed"], false);
+
+        let stored = stored_prep_session(&mcp, session["id"].as_str().expect("id"))
+            .await
+            .expect("session stored");
+        assert_eq!(stored.title, "Sunday prep");
+        assert_eq!(stored.date, "2026-06-07");
+        assert_eq!(stored.tasks.len(), 2);
+        assert_eq!(stored.tasks[1].text, "Chop the onions");
+        assert_eq!(stored.tasks[0].id, tasks[0]["id"]);
+    }
+
+    #[tokio::test]
+    async fn update_meal_changing_a_recipe_detaches_finished_recipeless_prep() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        let a = seed_recipe(&mcp, "Recipe Alpha").await;
+        let b = seed_recipe(&mcp, "Recipe Beta").await;
+        let meal = seed_meal(&mcp, "Alice", &a.slug).await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{
+                    "text": "Chop onions",
+                    "meal_ids": [meal.id],
+                    "completed": true
+                }]
+            }),
+        )
+        .await
+        .expect("create_prep_session returns Ok");
+        let session = tool_result_json(&created);
+        let session_id = session["id"].as_str().expect("id").to_string();
+
+        let result = update_meal_with(
+            &mcp,
+            serde_json::json!({
+                "id": meal.id,
+                "servings": [{
+                    "kind": "recipe",
+                    "person_name": "Alice",
+                    "recipe_slug": b.slug
+                }]
+            }),
+        )
+        .await
+        .expect("update_meal returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let stored = stored_prep_session(&mcp, &session_id)
+            .await
+            .expect("session stored");
+        assert!(
+            stored.tasks[0].meal_ids.is_empty(),
+            "the task must no longer list the meal: {:?}",
+            stored.tasks[0].meal_ids
+        );
+    }
+
+    #[tokio::test]
+    async fn create_prep_session_unknown_meal_id_points_at_list_meals() {
+        let mcp = setup_test_mcp().await;
+        let result = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "meal_ids": ["no-such-meal"]}]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["no-such-meal", "list_meals"]);
+        let listed = PrepSessionService::list_for_date_range(
+            &mcp.db,
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("date"),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 31).expect("date"),
+        )
+        .await
+        .expect("list");
+        assert!(listed.is_empty(), "a rejected create stores nothing");
+    }
+
+    #[tokio::test]
+    async fn create_prep_session_unknown_recipe_slug_points_at_search_recipes() {
+        let mcp = setup_test_mcp().await;
+        let result = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "recipe_slug": "ghost-recipe"}]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["ghost-recipe", "search_recipes"]);
+    }
+
+    #[tokio::test]
+    async fn create_prep_session_unknown_person_points_at_list_people() {
+        let mcp = setup_test_mcp().await;
+        let result = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "person_names": ["Nobody"]}]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["Nobody", "list_people"]);
+    }
+
+    async fn deactivate_person(mcp: &FewdMcp, id: &str) {
+        PersonService::update(
+            &mcp.db,
+            id.to_string(),
+            crate::dto::UpdatePersonDto {
+                is_active: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("deactivate person");
+    }
+
+    #[tokio::test]
+    async fn prep_session_output_names_an_inactive_person() {
+        let mcp = setup_test_mcp().await;
+        let alice = seed_person(&mcp, "Alice").await;
+        seed_person(&mcp, "Bob").await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "person_names": ["Alice", "Bob"]}]
+            }),
+        )
+        .await
+        .expect("create returns Ok");
+        let id = tool_result_json(&created)["id"]
+            .as_str()
+            .expect("id")
+            .to_string();
+        deactivate_person(&mcp, &alice.id).await;
+
+        let result = get_prep_with(&mcp, serde_json::json!({"id": id}))
+            .await
+            .expect("get returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let task = &tool_result_json(&result)["tasks"][0];
+        assert_eq!(task["person_names"], serde_json::json!(["Alice", "Bob"]));
+    }
+
+    #[tokio::test]
+    async fn resending_tasks_keeps_an_inactive_persons_restriction() {
+        let mcp = setup_test_mcp().await;
+        let alice = seed_person(&mcp, "Alice").await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "person_names": ["Alice"]}]
+            }),
+        )
+        .await
+        .expect("create returns Ok");
+        let id = tool_result_json(&created)["id"]
+            .as_str()
+            .expect("id")
+            .to_string();
+        deactivate_person(&mcp, &alice.id).await;
+
+        let read = get_prep_with(&mcp, serde_json::json!({"id": id}))
+            .await
+            .expect("get returns Ok");
+        let names = tool_result_json(&read)["tasks"][0]["person_names"].clone();
+        let updated = update_prep_with(
+            &mcp,
+            serde_json::json!({
+                "id": id,
+                "tasks": [{"text": "Brown the beef", "person_names": names}]
+            }),
+        )
+        .await
+        .expect("update returns Ok");
+        assert_ne!(updated.is_error, Some(true), "{updated:?}");
+        assert_eq!(
+            tool_result_json(&updated)["tasks"][0]["person_names"],
+            serde_json::json!(["Alice"])
+        );
+
+        let stored = stored_prep_session(&mcp, &id).await.expect("stored");
+        assert_eq!(stored.tasks[0].person_ids, [alice.id]);
+    }
+
+    #[tokio::test]
+    async fn prep_task_naming_two_inactive_people_reports_the_ambiguity() {
+        let mcp = setup_test_mcp().await;
+        let first = seed_person(&mcp, "Sam").await;
+        let second = seed_person(&mcp, "sam").await;
+        deactivate_person(&mcp, &first.id).await;
+        deactivate_person(&mcp, &second.id).await;
+
+        let result = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "person_names": ["Sam"]}]
+            }),
+        )
+        .await;
+        assert_tool_user_error(
+            result,
+            &[
+                "Sam",
+                "more than one deactivated",
+                "person_names",
+                "reactivate",
+            ],
+        );
+        let listed = PrepSessionService::list_for_date_range(
+            &mcp.db,
+            chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 6, 30).unwrap(),
+        )
+        .await
+        .expect("list");
+        assert!(listed.is_empty(), "nothing is stored");
+    }
+
+    #[tokio::test]
+    async fn get_prep_session_returns_names_and_slugs() {
+        let mcp = setup_test_mcp().await;
+        seed_person(&mcp, "Alice").await;
+        seed_person(&mcp, "Bob").await;
+        let recipe = seed_recipe(&mcp, "Recipe Alpha").await;
+        let meal = seed_meal(&mcp, "Alice", &recipe.slug).await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{
+                    "text": "Brown the beef",
+                    "duration_minutes": 15,
+                    "recipe_slug": recipe.slug,
+                    "meal_ids": [meal.id],
+                    "person_names": ["alice", "Bob"]
+                }]
+            }),
+        )
+        .await
+        .expect("create returns Ok");
+        assert_ne!(created.is_error, Some(true), "{created:?}");
+        let id = tool_result_json(&created)["id"]
+            .as_str()
+            .expect("id")
+            .to_string();
+
+        let result = get_prep_with(&mcp, serde_json::json!({"id": id}))
+            .await
+            .expect("get returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let task = &tool_result_json(&result)["tasks"][0];
+        assert_eq!(task["recipe_slug"], recipe.slug);
+        assert_eq!(task["person_names"], serde_json::json!(["Alice", "Bob"]));
+        assert_eq!(task["meal_ids"], serde_json::json!([meal.id]));
+        assert_eq!(task["duration_minutes"], 15);
+    }
+
+    #[tokio::test]
+    async fn get_prep_session_unknown_id_points_at_list_prep_sessions() {
+        let mcp = setup_test_mcp().await;
+        let result = get_prep_with(&mcp, serde_json::json!({"id": "no-such-session"})).await;
+        assert_tool_user_error(result, &["no-such-session", "list_prep_sessions"]);
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_marks_a_task_complete() {
+        let mcp = setup_test_mcp().await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let id = session["id"].as_str().expect("id");
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({
+                "id": id,
+                "tasks": [
+                    {"text": "Brown the beef", "completed": true},
+                    {"text": "Chop the onions"}
+                ]
+            }),
+        )
+        .await
+        .expect("update returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["tasks"][0]["completed"], true);
+        assert_eq!(returned["tasks"][1]["completed"], false);
+
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert!(stored.tasks[0].completed_at.is_some());
+        assert!(stored.tasks[1].completed_at.is_none());
+
+        // A task whose text is unchanged keeps its completion when
+        // `completed` is omitted.
+        let again = update_prep_with(
+            &mcp,
+            serde_json::json!({
+                "id": id,
+                "tasks": [{"text": "Brown the beef"}, {"text": "Chop the onions"}]
+            }),
+        )
+        .await
+        .expect("update returns Ok");
+        assert_eq!(tool_result_json(&again)["tasks"][0]["completed"], true);
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert!(stored.tasks[0].completed_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_skips_and_unskips() {
+        let mcp = setup_test_mcp().await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let id = session["id"].as_str().expect("id");
+
+        let skipped = update_prep_with(&mcp, serde_json::json!({"id": id, "skipped": true}))
+            .await
+            .expect("update returns Ok");
+        assert_eq!(tool_result_json(&skipped)["skipped"], true);
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert!(stored.skipped_at.is_some());
+        assert_eq!(stored.tasks.len(), 2, "omitted tasks are unchanged");
+
+        let back = update_prep_with(&mcp, serde_json::json!({"id": id, "skipped": false}))
+            .await
+            .expect("update returns Ok");
+        assert_eq!(tool_result_json(&back)["skipped"], false);
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert!(stored.skipped_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_leaves_omitted_notes_unchanged() {
+        let mcp = setup_test_mcp().await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({"date": "2026-06-07", "title": "Prep", "notes": "Bring jars"}),
+        )
+        .await
+        .expect("create returns Ok");
+        let id = tool_result_json(&created)["id"]
+            .as_str()
+            .expect("id")
+            .to_string();
+
+        let result = update_prep_with(&mcp, serde_json::json!({"id": id, "title": "Big prep"}))
+            .await
+            .expect("update returns Ok");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["title"], "Big prep");
+        assert_eq!(returned["notes"], "Bring jars");
+        let stored = stored_prep_session(&mcp, &id).await.expect("stored");
+        assert_eq!(stored.notes.as_deref(), Some("Bring jars"));
+        assert_eq!(stored.title, "Big prep");
+
+        let result = update_prep_with(&mcp, serde_json::json!({"id": id, "notes": " New notes "}))
+            .await
+            .expect("update returns Ok");
+        assert_eq!(tool_result_json(&result)["notes"], "New notes");
+        let stored = stored_prep_session(&mcp, &id).await.expect("stored");
+        assert_eq!(stored.notes.as_deref(), Some("New notes"));
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_blank_notes_is_rejected() {
+        let mcp = setup_test_mcp().await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({"id": session["id"], "notes": "   "}),
+        )
+        .await;
+        assert_tool_user_error(result, &["notes", "must not be empty"]);
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_unknown_id_points_at_list_prep_sessions() {
+        let mcp = setup_test_mcp().await;
+        let result = update_prep_with(&mcp, serde_json::json!({"id": "no-such-session"})).await;
+        assert_tool_user_error(result, &["no-such-session", "list_prep_sessions"]);
+    }
+
+    #[tokio::test]
+    async fn delete_prep_session_removes_the_session_and_returns_it() {
+        let mcp = setup_test_mcp().await;
+        let session = seed_prep_session(&mcp, "2026-06-07").await;
+        let id = session["id"].as_str().expect("id");
+
+        let result = delete_prep_with(&mcp, serde_json::json!({"id": id}))
+            .await
+            .expect("delete returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["deleted"]["id"], id);
+        assert_eq!(returned["deleted"]["tasks"][0]["text"], "Brown the beef");
+        assert!(stored_prep_session(&mcp, id).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn delete_prep_session_unknown_id_points_at_list_prep_sessions() {
+        let mcp = setup_test_mcp().await;
+        let result = delete_prep_with(&mcp, serde_json::json!({"id": "no-such-session"})).await;
+        assert_tool_user_error(result, &["no-such-session", "list_prep_sessions"]);
+    }
+
+    #[tokio::test]
+    async fn list_prep_sessions_returns_sessions_in_range_only() {
+        let mcp = setup_test_mcp().await;
+        let before = seed_prep_session(&mcp, "2026-05-31").await;
+        let first = seed_prep_session(&mcp, "2026-06-01").await;
+        let last = seed_prep_session(&mcp, "2026-06-07").await;
+        let after = seed_prep_session(&mcp, "2026-06-08").await;
+
+        let result = list_prep_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-06-01", "end_date": "2026-06-07"}),
+        )
+        .await
+        .expect("list returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let listed = tool_result_json(&result);
+        let ids: Vec<_> = listed
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|s| s["id"].clone())
+            .collect();
+        assert_eq!(ids, vec![first["id"].clone(), last["id"].clone()]);
+        assert!(!ids.contains(&before["id"]) && !ids.contains(&after["id"]));
+        assert_eq!(listed[0]["tasks"].as_array().expect("tasks").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn list_prep_sessions_reversed_range_is_rejected() {
+        let mcp = setup_test_mcp().await;
+        let result = list_prep_with(
+            &mcp,
+            serde_json::json!({"start_date": "2026-06-07", "end_date": "2026-06-01"}),
+        )
+        .await;
+        assert_tool_user_error(result, &["end_date"]);
+    }
+
+    #[tokio::test]
+    async fn prep_session_output_survives_a_deleted_recipe() {
+        let mcp = setup_test_mcp().await;
+        let recipe = seed_recipe(&mcp, "Recipe Alpha").await;
+        let created = create_prep_with(
+            &mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": [{"text": "Brown the beef", "recipe_slug": recipe.slug}]
+            }),
+        )
+        .await
+        .expect("create returns Ok");
+        assert_ne!(created.is_error, Some(true), "{created:?}");
+        let created = tool_result_json(&created);
+        assert_eq!(created["tasks"][0]["recipe_slug"], recipe.slug);
+
+        RecipeService::delete(&mcp.db, recipe.id.clone())
+            .await
+            .expect("delete recipe");
+
+        let result = get_prep_with(&mcp, serde_json::json!({"id": created["id"]}))
+            .await
+            .expect("get returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let task = &tool_result_json(&result)["tasks"][0];
+        assert_eq!(task["text"], "Brown the beef");
+        assert!(task["recipe_slug"].is_null(), "{task}");
+    }
+
+    // Create a session whose three tasks carry a recipe, a meal and a person.
+    async fn seed_linked_prep_session(
+        mcp: &FewdMcp,
+    ) -> (serde_json::Value, crate::entities::recipe::Model) {
+        seed_person(mcp, "Alice").await;
+        let recipe = seed_recipe(mcp, "Recipe Alpha").await;
+        let meal = seed_meal(mcp, "Alice", &recipe.slug).await;
+        let tasks = ["Brown the beef", "Chop the onions", "Cook the rice"].map(|text| {
+            serde_json::json!({
+                "text": text,
+                "duration_minutes": 10,
+                "recipe_slug": recipe.slug,
+                "meal_ids": [meal.id],
+                "person_names": ["Alice"]
+            })
+        });
+        let result = create_prep_with(
+            mcp,
+            serde_json::json!({
+                "date": "2026-06-07",
+                "title": "Sunday prep",
+                "tasks": tasks
+            }),
+        )
+        .await
+        .expect("create returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        (tool_result_json(&result), recipe)
+    }
+
+    fn task_ids(session: &serde_json::Value) -> Vec<String> {
+        session["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .map(|t| t["id"].as_str().expect("task id").to_string())
+            .collect()
+    }
+
+    fn completion(session: &crate::dto::PrepSessionDto) -> Vec<bool> {
+        session
+            .tasks
+            .iter()
+            .map(|t| t.completed_at.is_some())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_completes_tasks_by_id() {
+        let mcp = setup_test_mcp().await;
+        let (session, recipe) = seed_linked_prep_session(&mcp).await;
+        let id = session["id"].as_str().expect("id");
+        let ids = task_ids(&session);
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({"id": id, "complete_task_ids": [ids[0], ids[2]]}),
+        )
+        .await
+        .expect("update returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        let flags: Vec<_> = returned["tasks"]
+            .as_array()
+            .expect("tasks")
+            .iter()
+            .map(|t| t["completed"].as_bool().expect("bool"))
+            .collect();
+        assert_eq!(flags, vec![true, false, true]);
+        assert_eq!(task_ids(&returned), ids, "task ids are unchanged");
+        assert_eq!(returned["tasks"][1]["recipe_slug"], recipe.slug);
+        assert_eq!(
+            returned["tasks"][1]["person_names"],
+            serde_json::json!(["Alice"])
+        );
+        assert_eq!(returned["tasks"][1]["duration_minutes"], 10);
+
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(completion(&stored), vec![true, false, true]);
+        assert_eq!(
+            stored
+                .tasks
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>(),
+            ids
+        );
+        assert_eq!(
+            stored.tasks[1].recipe_id.as_deref(),
+            Some(recipe.id.as_str())
+        );
+        assert_eq!(stored.tasks[1].meal_ids.len(), 1);
+        assert_eq!(stored.tasks[1].person_ids.len(), 1);
+        assert_eq!(stored.tasks[1].duration_minutes, Some(10));
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_reopens_a_task_by_id() {
+        let mcp = setup_test_mcp().await;
+        let (session, _) = seed_linked_prep_session(&mcp).await;
+        let id = session["id"].as_str().expect("id");
+        let ids = task_ids(&session);
+        update_prep_with(
+            &mcp,
+            serde_json::json!({"id": id, "complete_task_ids": [ids[0], ids[1]]}),
+        )
+        .await
+        .expect("complete returns Ok");
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({"id": id, "reopen_task_ids": [ids[0]]}),
+        )
+        .await
+        .expect("update returns Ok");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let returned = tool_result_json(&result);
+        assert_eq!(returned["tasks"][0]["completed"], false);
+        assert_eq!(returned["tasks"][1]["completed"], true);
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(completion(&stored), vec![false, true, false]);
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_unknown_task_id_points_at_get_prep_session() {
+        let mcp = setup_test_mcp().await;
+        let (session, _) = seed_linked_prep_session(&mcp).await;
+        let id = session["id"].as_str().expect("id");
+        let ids = task_ids(&session);
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({"id": id, "complete_task_ids": [ids[0], "no-such-task"]}),
+        )
+        .await;
+        assert_tool_user_error(result, &["no-such-task", "get_prep_session"]);
+        // A bad id changes nothing, not even the valid ids before it.
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(completion(&stored), vec![false, false, false]);
+
+        // The reopen list is checked the same way.
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({
+                "id": id,
+                "complete_task_ids": [ids[0]],
+                "reopen_task_ids": ["no-such-task"]
+            }),
+        )
+        .await;
+        assert_tool_user_error(result, &["no-such-task", "get_prep_session"]);
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(completion(&stored), vec![false, false, false]);
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_task_id_from_another_session_is_rejected() {
+        let mcp = setup_test_mcp().await;
+        let (session, _) = seed_linked_prep_session(&mcp).await;
+        let other = seed_prep_session(&mcp, "2026-06-08").await;
+        let foreign = task_ids(&other)[0].clone();
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({"id": session["id"], "complete_task_ids": [foreign]}),
+        )
+        .await;
+        assert_tool_user_error(result, &[foreign.as_str(), "get_prep_session"]);
+        let stored = stored_prep_session(&mcp, other["id"].as_str().expect("id"))
+            .await
+            .expect("stored");
+        assert_eq!(completion(&stored), vec![false, false]);
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_rejects_task_ids_with_a_new_task_list() {
+        let mcp = setup_test_mcp().await;
+        let (session, _) = seed_linked_prep_session(&mcp).await;
+        let id = session["id"].as_str().expect("id");
+        let ids = task_ids(&session);
+
+        for field in ["complete_task_ids", "reopen_task_ids"] {
+            let result = update_prep_with(
+                &mcp,
+                serde_json::json!({"id": id, "tasks": [{"text": "New plan"}], field: [ids[0]]}),
+            )
+            .await;
+            assert_tool_user_error(result, &["task ids change", "separate calls"]);
+        }
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(stored.tasks.len(), 3, "the task list is untouched");
+    }
+
+    #[tokio::test]
+    async fn update_prep_session_rejects_an_id_in_both_lists() {
+        let mcp = setup_test_mcp().await;
+        let (session, _) = seed_linked_prep_session(&mcp).await;
+        let id = session["id"].as_str().expect("id");
+        let ids = task_ids(&session);
+
+        let result = update_prep_with(
+            &mcp,
+            serde_json::json!({
+                "id": id,
+                "complete_task_ids": [ids[0], ids[1]],
+                "reopen_task_ids": [ids[1]]
+            }),
+        )
+        .await;
+        assert_tool_user_error(
+            result,
+            &[ids[1].as_str(), "complete_task_ids", "reopen_task_ids"],
+        );
+        let stored = stored_prep_session(&mcp, id).await.expect("stored");
+        assert_eq!(completion(&stored), vec![false, false, false]);
     }
 }

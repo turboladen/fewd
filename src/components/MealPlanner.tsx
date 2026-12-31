@@ -134,7 +134,13 @@ function PersonServingEditor({
                     recipes={recipes}
                     value={item.recipe_id}
                     onChange={(recipeId) => {
-                      handleUpdateItem(index, { ...item, recipe_id: recipeId })
+                      // The day-of note belongs to the recipe it was written for.
+                      handleUpdateItem(
+                        index,
+                        recipeId === item.recipe_id
+                          ? item
+                          : { ...item, recipe_id: recipeId, day_of_note: undefined },
+                      )
                       if (recipeId !== '') onRecipePicked?.(recipeId)
                     }}
                     mealType={mealType}

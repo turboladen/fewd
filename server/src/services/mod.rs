@@ -14,6 +14,8 @@ pub mod nutrition_summary_service;
 pub mod pantry_classifier;
 pub mod paren_notes;
 pub mod person_service;
+pub mod prep_session_service;
+pub mod prep_state;
 pub mod printable_service;
 pub mod prompt_builder;
 pub mod recipe_adapter;

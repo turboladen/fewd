@@ -111,6 +111,13 @@ impl MealTemplateService {
             .into());
         }
         trim_adhoc_item_names(&mut servings)?;
+        // A day-of note describes one day's prep, so a reusable template
+        // does not carry it.
+        for serving in &mut servings {
+            if let PersonServingDto::Recipe { day_of_note, .. } = serving {
+                *day_of_note = None;
+            }
+        }
 
         let now = chrono::Utc::now();
         let template = meal_template::ActiveModel {

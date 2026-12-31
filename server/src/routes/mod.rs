@@ -3,6 +3,7 @@ mod csrf;
 mod meal_templates;
 mod meals;
 mod people;
+mod prep_sessions;
 mod recipes;
 mod settings;
 mod shopping;
@@ -57,6 +58,22 @@ fn routes() -> Router<AppState> {
         .route(
             "/meals/{id}",
             get(meals::get_one).put(meals::update).delete(meals::remove),
+        )
+        .route("/meals/{id}/prep", get(prep_sessions::meal_prep))
+        // Prep sessions
+        .route(
+            "/prep-sessions",
+            get(prep_sessions::list).post(prep_sessions::create),
+        )
+        .route(
+            "/prep-sessions/{id}",
+            get(prep_sessions::get_one)
+                .put(prep_sessions::update)
+                .delete(prep_sessions::remove),
+        )
+        .route(
+            "/prep-tasks/{id}/complete",
+            put(prep_sessions::complete_task),
         )
         // Meal Templates
         .route(
